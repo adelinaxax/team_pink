@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f5f7fa" />
+    <title>Анализ новостроек — Казань</title>
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" />
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar" aria-label="Панель анализа">
+        <section class="results-section" aria-label="Объекты рядом" aria-live="polite">
+          <div class="section-title-row results-heading">
+            <h2>Объекты рядом</h2>
+            <span id="results-count" class="results-count">—</span>
+          </div>
+          <div id="results-state" class="results-state" hidden></div>
+          <ul id="object-list" class="object-list"></ul>
+        </section>
+      </aside>
+
+      <section class="map-section" aria-label="Карта Казани">
+        <div id="map" role="application" aria-label="Интерактивная карта Казани"></div>
+        <div id="map-loading" class="map-loading" role="status">Загружаем карту Казани…</div>
+        <div id="map-message" class="map-message" role="status" hidden></div>
+        <section class="map-controls" aria-label="Настройки анализа">
+          <div class="selected-point">
+            <span class="control-label">ТОЧКА АНАЛИЗА</span>
+            <span id="point-coordinates" class="point-coordinates">Не выбрана</span>
+          </div>
+          <div class="radius-control">
+            <div class="section-title-row">
+              <h2>Радиус</h2>
+              <output id="radius-value" for="radius-slider">750 м</output>
+            </div>
+            <input id="radius-slider" class="radius-slider" type="range" min="500" max="1000" step="50" value="750" aria-label="Радиус поиска в метрах" />
+            <div class="radius-presets" aria-label="Быстрый выбор радиуса">
+              <button class="preset-button" type="button" data-radius="500">500 м</button>
+              <button class="preset-button is-active" type="button" data-radius="750">750 м</button>
+              <button class="preset-button" type="button" data-radius="1000">1 км</button>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/map.js"></script>
+    <script src="js/panel.js"></script>
+    <!-- Поиск по адресу и координатам отложен до следующего этапа. -->
+    <script src="js/main.js"></script>
+  </body>
+</html>
