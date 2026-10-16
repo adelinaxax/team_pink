@@ -32,7 +32,7 @@ def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
 async def get_objects(
     lat: float | None = Query(default=None, ge=-90, le=90),
     lng: float | None = Query(default=None, ge=-180, le=180),
-    radius: int = Query(default=750, ge=500, le=1000),
+    radius: int = Query(default=1000, ge=500, le=2000),
 ) -> list[dict[str, Any]]:
     """Return mock residential developments, optionally filtered around a point."""
     if (lat is None) != (lng is None):

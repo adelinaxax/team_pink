@@ -3,16 +3,32 @@
   const radiusValue = document.getElementById('radius-value');
   const presets = [...document.querySelectorAll('.preset-button')];
   const list = document.getElementById('object-list');
-  const count = document.getElementById('results-count');
   const state = document.getElementById('results-state');
+  const summary = document.getElementById('results-summary');
+  const count = document.getElementById('results-count');
+  const resetButton = document.getElementById('reset-point');
 
   let point = null;
   let radius = Number(slider.value);
   let requestId = 0;
+  let renderTimer;
+
+  function formatRadius(value) {
+    return value >= 1000 ? `${(value / 1000).toLocaleString('ru-RU')} км` : `${value} м`;
+  }
+
+  function pluralizeObjects(value) {
+    const lastTwo = value % 100;
+    if (lastTwo >= 11 && lastTwo <= 14) return 'объектов';
+    const last = value % 10;
+    if (last === 1) return 'объект';
+    if (last >= 2 && last <= 4) return 'объекта';
+    return 'объектов';
+  }
 
   function emitRadius() {
     radius = Number(slider.value);
-    radiusValue.value = `${radius >= 1000 ? '1 км' : `${radius} м`}`;
+    radiusValue.value = formatRadius(radius);
     radiusValue.textContent = radiusValue.value;
     presets.forEach((button) => {
       button.classList.toggle('is-active', Number(button.dataset.radius) === radius);
@@ -20,64 +36,107 @@
     window.dispatchEvent(new CustomEvent('analysisradiuschange', { detail: { radius } }));
   }
 
+  function showSkeletons() {
+    list.replaceChildren(...Array.from({ length: 3 }, () => {
+      const card = document.createElement('li');
+      card.className = 'skeleton-card';
+      card.setAttribute('aria-hidden', 'true');
+      card.innerHTML = '<span></span><span></span><span></span>';
+      return card;
+    }));
+  }
+
   function render() {
+    window.clearTimeout(renderTimer);
     if (!point) {
-      count.textContent = '—';
-      list.replaceChildren();
-      state.hidden = true;
+      requestId += 1;
+      summary.hidden = true;
+      count.textContent = '';
+      state.hidden = false;
       state.className = 'results-state';
+      state.textContent = 'Кликните на карту, чтобы выбрать точку';
+      list.replaceChildren();
       window.kazanMap?.showObjects([]);
       return;
     }
 
     const currentRequest = ++requestId;
-    count.textContent = '…';
-    state.hidden = false;
-    state.className = 'results-state';
-    state.textContent = 'Загружаем объекты…';
-    list.replaceChildren();
+    summary.hidden = true;
+    count.textContent = '';
+    state.hidden = true;
+    showSkeletons();
 
     window.ObjectsApi.getObjects({ ...point, radius })
-      .then((nearby) => {
+      .then((objects) => {
         if (currentRequest !== requestId) return;
-        count.textContent = String(nearby.length);
-        state.hidden = nearby.length > 0;
+        const numberedObjects = objects.map((object, index) => ({ ...object, number: index + 1 }));
+        summary.hidden = false;
+        count.textContent = `Найдено ${objects.length} ${pluralizeObjects(objects.length)} в радиусе ${formatRadius(radius)}`;
+        state.hidden = objects.length > 0;
         state.className = 'results-state';
-        state.textContent = 'В радиусе ничего не найдено. Попробуйте увеличить радиус.';
-        list.replaceChildren(...nearby.map(createObjectCard));
-        window.kazanMap?.showObjects(nearby);
+        state.textContent = 'Объекты не найдены.';
+        list.replaceChildren(...numberedObjects.map(createObjectCard));
+        window.kazanMap?.showObjects(numberedObjects);
       })
       .catch((error) => {
         if (currentRequest !== requestId) return;
+        summary.hidden = true;
         state.hidden = false;
         state.className = 'results-state is-error';
         state.textContent = `Не удалось загрузить объекты: ${error.message}`;
-        count.textContent = '—';
+        list.replaceChildren();
         window.kazanMap?.showObjects([]);
       });
+  }
+
+  function displayPrice(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    if (typeof value === 'number') {
+      return `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(value)} ₽/м²`;
+    }
+    return String(value);
+  }
+
+  function displaySalesPace(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    return String(value);
   }
 
   function createObjectCard(object) {
     const item = document.createElement('li');
     item.className = 'object-card';
-    item.dataset.objectId = object.id;
+    item.dataset.objectId = String(object.id);
     item.tabIndex = 0;
+    item.setAttribute('aria-label', `${object.number}. ${object.name}, ${formatDistance(object.distance_m)}`);
 
-    const name = document.createElement('h4');
+    const cardHeading = document.createElement('div');
+    cardHeading.className = 'object-card-heading';
+    const number = document.createElement('span');
+    number.className = 'object-number';
+    number.textContent = String(object.number);
+    const name = document.createElement('h3');
     name.textContent = object.name;
-    const address = document.createElement('p');
-    address.textContent = object.address;
-    const meta = document.createElement('div');
-    meta.className = 'object-meta';
-    const distance = document.createElement('span');
-    distance.textContent = formatDistance(object.distance_m);
-    const price = document.createElement('strong');
-    price.textContent = 'Цена: —';
-    const salesPace = document.createElement('strong');
-    salesPace.textContent = 'Темп: —';
-    meta.append(distance, price, salesPace);
-    item.append(name, address, meta);
+    cardHeading.append(number, name);
 
+    const address = document.createElement('p');
+    address.className = 'object-address';
+    address.textContent = object.address;
+
+    const distance = document.createElement('p');
+    distance.className = 'object-distance';
+    distance.textContent = formatDistance(object.distance_m);
+
+    const details = document.createElement('div');
+    details.className = 'object-details';
+    details.append(
+      createMetric('Цена за м²', displayPrice(object.price)),
+      createMetric('Темп продаж', displaySalesPace(object.sales_pace))
+    );
+    const demoLabel = document.createElement('span');
+    demoLabel.className = 'demo-label';
+    demoLabel.textContent = 'демо-данные';
+
+    item.append(cardHeading, address, distance, details, demoLabel);
     item.addEventListener('mouseenter', () => highlight(object.id));
     item.addEventListener('mouseleave', () => highlight(null));
     item.addEventListener('focus', () => highlight(object.id));
@@ -92,13 +151,26 @@
     return item;
   }
 
+  function createMetric(label, value) {
+    const metric = document.createElement('div');
+    metric.className = 'object-metric';
+    const metricLabel = document.createElement('span');
+    metricLabel.textContent = label;
+    const metricValue = document.createElement('strong');
+    metricValue.textContent = value;
+    metric.append(metricLabel, metricValue);
+    return metric;
+  }
+
   function formatDistance(meters) {
-    return meters < 1000 ? `${Math.round(meters)} м` : `${(meters / 1000).toFixed(1)} км`;
+    if (meters < 1000) return `${Math.round(meters)} м`;
+    return `${(meters / 1000).toFixed(1).replace('.', ',')} км`;
   }
 
   function highlight(id) {
+    const key = id == null ? null : String(id);
     list.querySelectorAll('.object-card').forEach((item) => {
-      item.classList.toggle('is-highlighted', item.dataset.objectId === id);
+      item.classList.toggle('is-highlighted', item.dataset.objectId === key);
     });
     window.kazanMap?.highlightObject(id);
   }
@@ -109,17 +181,21 @@
   });
   window.addEventListener('analysisradiuschange', (event) => {
     radius = event.detail.radius;
+    window.clearTimeout(renderTimer);
+    renderTimer = window.setTimeout(render, 200);
+  });
+  window.addEventListener('analysispointreset', () => {
+    point = null;
     render();
   });
-  window.addEventListener('objectmarkerfocus', (event) => {
-    highlight(event.detail.id);
-  });
+  window.addEventListener('objectmarkerfocus', (event) => highlight(event.detail.id));
 
   slider.addEventListener('input', emitRadius);
   presets.forEach((button) => button.addEventListener('click', () => {
     slider.value = button.dataset.radius;
     emitRadius();
   }));
+  resetButton.addEventListener('click', () => window.kazanMap?.resetPoint());
 
   emitRadius();
 })();

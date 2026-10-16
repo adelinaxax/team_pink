@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f5f7fa" />
-    <title>Анализ новостроек — Казань</title>
+    <meta name="theme-color" content="#f1eef1" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23d9367f'/%3E%3Cpath d='M20 7 7 18h4v15h8v-9h4v9h8V18h4L20 7Z' fill='white'/%3E%3C/svg%3E" />
+    <title>Казань | Анализ новостроек</title>
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" />
     <link rel="stylesheet" href="css/style.css" />
   </head>
@@ -14,9 +15,18 @@
         <section class="results-section" aria-label="Объекты рядом" aria-live="polite">
           <div class="section-title-row results-heading">
             <h2>Объекты рядом</h2>
-            <span id="results-count" class="results-count">—</span>
           </div>
-          <div id="results-state" class="results-state" hidden></div>
+          <form id="place-search" class="place-search" role="search">
+            <label class="visually-hidden" for="place-query">Адрес или координаты</label>
+            <input id="place-query" type="search" placeholder="Адрес или 55.79, 49.12" autocomplete="off" />
+            <button type="submit" aria-label="Найти место" title="Найти место">↵</button>
+          </form>
+          <p id="search-status" class="search-status" role="status" aria-live="polite" hidden></p>
+          <div id="results-summary" class="results-summary" hidden>
+            <span id="results-count"></span>
+            <button id="reset-point" class="reset-button" type="button">Сбросить точку</button>
+          </div>
+          <div id="results-state" class="results-state">Кликните на карту, чтобы выбрать точку</div>
           <ul id="object-list" class="object-list"></ul>
         </section>
       </aside>
@@ -25,6 +35,23 @@
         <div id="map" role="application" aria-label="Интерактивная карта Казани"></div>
         <div id="map-loading" class="map-loading" role="status">Загружаем карту Казани…</div>
         <div id="map-message" class="map-message" role="status" hidden></div>
+        <div class="basemap-control">
+          <button id="basemap-toggle" class="basemap-button" type="button" aria-label="Выбрать стиль карты" aria-controls="basemap-menu" aria-expanded="false" title="Стиль карты">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+              <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+              <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
+            </svg>
+          </button>
+          <div id="basemap-menu" class="basemap-menu" hidden>
+            <label class="visually-hidden" for="basemap-select">Стиль карты</label>
+            <select id="basemap-select" aria-label="Стиль карты">
+              <option value="positron">Светлая схема</option>
+              <option value="bright">Цветная схема</option>
+              <option value="liberty">Детальная схема</option>
+              <option value="satellite">Спутник</option>
+            </select>
+          </div>
+        </div>
         <section class="map-controls" aria-label="Настройки анализа">
           <div class="selected-point">
             <span class="control-label">ТОЧКА АНАЛИЗА</span>
@@ -33,13 +60,13 @@
           <div class="radius-control">
             <div class="section-title-row">
               <h2>Радиус</h2>
-              <output id="radius-value" for="radius-slider">750 м</output>
+              <output id="radius-value" for="radius-slider">1 км</output>
             </div>
-            <input id="radius-slider" class="radius-slider" type="range" min="500" max="1000" step="50" value="750" aria-label="Радиус поиска в метрах" />
+            <input id="radius-slider" class="radius-slider" type="range" min="500" max="2000" step="50" value="1000" aria-label="Радиус поиска в метрах" />
             <div class="radius-presets" aria-label="Быстрый выбор радиуса">
               <button class="preset-button" type="button" data-radius="500">500 м</button>
-              <button class="preset-button is-active" type="button" data-radius="750">750 м</button>
-              <button class="preset-button" type="button" data-radius="1000">1 км</button>
+              <button class="preset-button is-active" type="button" data-radius="1000">1 км</button>
+              <button class="preset-button" type="button" data-radius="2000">2 км</button>
             </div>
           </div>
         </section>
@@ -51,7 +78,7 @@
     <script src="js/api.js"></script>
     <script src="js/map.js"></script>
     <script src="js/panel.js"></script>
-    <!-- Поиск по адресу и координатам отложен до следующего этапа. -->
+    <script src="js/search.js"></script>
     <script src="js/main.js"></script>
   </body>
 </html>

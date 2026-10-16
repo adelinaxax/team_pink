@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#fff8fb" />
+    <title>Палитра и компоненты | Анализ новостроек</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        font-family: 'Golos Text', sans-serif;
+        color: #2c292d;
+        background: #f1f1f3;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      * { box-sizing: border-box; }
+      body { min-width: 320px; margin: 0; }
+      .page { max-width: 1450px; margin: 0 auto; padding: 28px 25px 42px; }
+      .page-header { display: flex; align-items: center; gap: 13px; margin-bottom: 23px; }
+      .brand-mark { display: grid; width: 46px; height: 46px; flex: 0 0 auto; place-items: center; border-radius: 13px; background: #f62b8e; color: white; font-size: 23px; font-weight: 700; box-shadow: 0 5px 12px rgba(246, 43, 142, .2); }
+      .page-header h1 { margin: 0; font-size: 22px; font-weight: 700; }
+      .page-header p { margin: 3px 0 0; color: #777279; font-size: 12px; line-height: 1.5; }
+      .variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; align-items: start; }
+      .variant { min-width: 0; padding: 15px; border: 1px solid #e6e4e7; border-radius: 11px; background: var(--canvas); box-shadow: 0 7px 18px rgba(45, 39, 46, .08); }
+      .variant-head { display: flex; align-items: start; justify-content: space-between; gap: 9px; min-height: 45px; margin-bottom: 12px; }
+      .variant-head h2 { margin: 0; color: #2c292d; font-size: 15px; font-weight: 700; }
+      .variant-head p { margin: 4px 0 0; color: #777279; font-size: 11px; }
+      .swatches { display: flex; gap: 5px; padding-top: 2px; }
+      .swatches span { width: 15px; height: 15px; border: 1px solid rgba(44, 41, 45, .1); border-radius: 50%; background: var(--swatch); }
+      .swatches span:nth-child(2) { background: var(--soft); }
+      .swatches span:nth-child(3) { background: #fff; }
+      .object-sample { padding: 13px; border: 1px solid rgba(60, 52, 60, .07); border-radius: 9px; background: #fff; box-shadow: 0 4px 11px rgba(44, 38, 45, .07); }
+      .eyebrow { margin: 0 0 7px; color: var(--accent); font-size: 9px; font-weight: 700; letter-spacing: .08em; }
+      .object-heading { display: flex; align-items: start; gap: 8px; }
+      .object-number { display: grid; width: 23px; height: 23px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: var(--soft); color: var(--accent-dark); font-size: 11px; font-weight: 700; }
+      .object-heading h3 { margin: 0; color: #2c292d; font-size: 13px; font-weight: 700; line-height: 1.35; }
+      .address { margin: 5px 0 0 31px; color: #514b52; font-size: 11px; font-weight: 600; line-height: 1.4; }
+      .distance { margin: 11px 0 0 31px; color: var(--accent-dark); font-size: 13px; font-weight: 700; }
+      .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 11px 0 0 31px; padding-top: 9px; border-top: 1px solid #ece9ec; }
+      .metric-label { display: block; margin-bottom: 3px; color: #777279; font-size: 9px; }
+      .metric-value { display: block; color: #39343a; font-size: 11px; font-weight: 700; }
+      .demo { display: inline-block; margin: 8px 0 0 31px; color: #777279; font-size: 9px; }
+      .component-list { display: grid; gap: 9px; margin-top: 13px; }
+      .field { display: grid; gap: 4px; color: #625b63; font-size: 10px; font-weight: 600; }
+      .field input, .field select { width: 100%; height: 36px; padding: 0 10px; border: 1px solid #e1dee2; border-radius: 7px; outline: none; background: #fff; color: #39343a; font: inherit; font-size: 11px; box-shadow: 0 2px 6px rgba(44, 38, 45, .04); }
+      .field input.focused { border: 2px solid var(--accent); padding: 0 9px; box-shadow: 0 0 0 2px var(--soft); }
+      .field select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--accent) 50%), linear-gradient(135deg, var(--accent) 50%, transparent 50%); background-position: calc(100% - 13px) 15px, calc(100% - 9px) 15px; background-repeat: no-repeat; background-size: 4px 4px; }
+      .switch-row, .choice-row, .range-row { display: flex; align-items: center; justify-content: space-between; gap: 9px; color: #474148; font-size: 10px; }
+      .switch { position: relative; display: inline-flex; width: 42px; height: 24px; flex: 0 0 auto; align-items: center; padding: 3px; border-radius: 20px; background: var(--accent); }
+      .switch::after { width: 18px; height: 18px; margin-left: auto; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .16); content: ''; }
+      .choice-row { justify-content: start; gap: 15px; }
+      .choice { display: inline-flex; align-items: center; gap: 5px; }
+      .choice input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+      .range-row input { width: 100px; accent-color: var(--accent); }
+      .tabs { display: flex; padding: 3px; border-radius: 8px; background: #e7e4e8; }
+      .tabs span { flex: 1; padding: 6px 5px; border-radius: 6px; color: #69636a; font-size: 10px; text-align: center; }
+      .tabs .active { background: var(--accent); color: #fff; font-weight: 700; box-shadow: 0 2px 5px rgba(44, 38, 45, .12); }
+      .button-row { display: flex; gap: 7px; }
+      .button-row button { min-height: 35px; flex: 1; border: 0; border-radius: 7px; font: inherit; font-size: 10px; font-weight: 700; }
+      .button-row .primary { background: var(--accent); color: #fff; box-shadow: 0 3px 8px color-mix(in srgb, var(--accent) 25%, transparent); }
+      .button-row .secondary { border: 1px solid #e5e1e5; background: #fff; color: var(--accent-dark); }
+      .pinkapp { --canvas: #f0f0f2; --accent: #f62b8e; --accent-dark: #d91c77; --soft: #ffe0ee; --swatch: #f62b8e; }
+      .bubblegum { --canvas: #f3f0f3; --accent: #ec4b9b; --accent-dark: #c9347d; --soft: #f9ddea; --swatch: #ec4b9b; }
+      .berry { --canvas: #f1eef1; --accent: #d9367f; --accent-dark: #b62967; --soft: #f2d8e3; --swatch: #d9367f; }
+
+      @media (max-width: 700px) {
+        .variants { grid-template-columns: 1fr; }
+        .page-header { align-items: start; flex-wrap: wrap; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-header">
+        <div class="brand-mark" aria-hidden="true">K</div>
+        <div>
+          <h1>Цвет и компоненты</h1>
+          <p>Golos Text · светлая база · сравнение розовых акцентов</p>
+        </div>
+      </header>
+      <div class="variants">
+        <section class="variant pinkapp" aria-labelledby="pinkapp-title">
+          <header class="variant-head">
+            <div>
+              <h2 id="pinkapp-title">Фуксия</h2>
+              <p>Ярко, как в референсе</p>
+            </div>
+            <div class="swatches" aria-label="Оттенки палитры"><span></span><span></span><span></span></div>
+          </header>
+          <div class="sample">
+            <article class="object-sample">
+              <p class="eyebrow">ОБЪЕКТ РЯДОМ</p>
+              <div class="object-heading"><span class="object-number">1</span><h3>ЖК «Светлая долина»</h3></div>
+              <p class="address">Советский район, ул. Натана Рахлина</p>
+              <p class="distance">420 м</p>
+              <div class="metrics">
+                <div><span class="metric-label">Цена за м²</span><strong class="metric-value">—</strong></div>
+                <div><span class="metric-label">Темп продаж</span><strong class="metric-value">—</strong></div>
+              </div>
+              <span class="demo">демо-данные</span>
+            </article>
+            <div class="component-list">
+              <label class="field">Адрес<input class="focused" value="ул. Ленина, д. 25" /></label>
+              <label class="field">Слой<select><option>Схема карты</option></select></label>
+              <div class="switch-row"><span>Объекты на карте</span><span class="switch" role="img" aria-label="Включено"></span></div>
+              <div class="choice-row"><label class="choice"><input type="radio" name="radius-fuchsia" checked /> 1 км</label><label class="choice"><input type="checkbox" checked /> Радиус</label></div>
+              <label class="range-row"><span>Радиус</span><input type="range" min="500" max="2000" value="1000" /></label>
+              <div class="tabs"><span class="active">Объекты</span><span>Карта</span></div>
+              <div class="button-row"><button class="primary" type="button">Выбрать точку</button><button class="secondary" type="button">Сбросить</button></div>
+            </div>
+          </div>
+        </section>
+        <section class="variant bubblegum" aria-labelledby="bubblegum-title">
+          <header class="variant-head">
+            <div>
+              <h2 id="bubblegum-title">Яркая роза</h2>
+              <p>Немного мягче и теплее</p>
+            </div>
+            <div class="swatches" aria-label="Оттенки палитры"><span></span><span></span><span></span></div>
+          </header>
+          <div class="sample">
+            <article class="object-sample">
+              <p class="eyebrow">ОБЪЕКТ РЯДОМ</p>
+              <div class="object-heading"><span class="object-number">1</span><h3>ЖК «Светлая долина»</h3></div>
+              <p class="address">Советский район, ул. Натана Рахлина</p>
+              <p class="distance">420 м</p>
+              <div class="metrics">
+                <div><span class="metric-label">Цена за м²</span><strong class="metric-value">—</strong></div>
+                <div><span class="metric-label">Темп продаж</span><strong class="metric-value">—</strong></div>
+              </div>
+              <span class="demo">демо-данные</span>
+            </article>
+            <div class="component-list">
+              <label class="field">Адрес<input class="focused" value="ул. Ленина, д. 25" /></label>
+              <label class="field">Слой<select><option>Схема карты</option></select></label>
+              <div class="switch-row"><span>Объекты на карте</span><span class="switch" role="img" aria-label="Включено"></span></div>
+              <div class="choice-row"><label class="choice"><input type="radio" name="radius-rose" checked /> 1 км</label><label class="choice"><input type="checkbox" checked /> Радиус</label></div>
+              <label class="range-row"><span>Радиус</span><input type="range" min="500" max="2000" value="1000" /></label>
+              <div class="tabs"><span class="active">Объекты</span><span>Карта</span></div>
+              <div class="button-row"><button class="primary" type="button">Выбрать точку</button><button class="secondary" type="button">Сбросить</button></div>
+            </div>
+          </div>
+        </section>
+        <section class="variant berry" aria-labelledby="berry-title">
+          <header class="variant-head">
+            <div>
+              <h2 id="berry-title">Ягодный</h2>
+              <p>Глубже и контрастнее</p>
+            </div>
+            <div class="swatches" aria-label="Оттенки палитры"><span></span><span></span><span></span></div>
+          </header>
+          <div class="sample">
+            <article class="object-sample">
+              <p class="eyebrow">ОБЪЕКТ РЯДОМ</p>
+              <div class="object-heading"><span class="object-number">1</span><h3>ЖК «Светлая долина»</h3></div>
+              <p class="address">Советский район, ул. Натана Рахлина</p>
+              <p class="distance">420 м</p>
+              <div class="metrics">
+                <div><span class="metric-label">Цена за м²</span><strong class="metric-value">—</strong></div>
+                <div><span class="metric-label">Темп продаж</span><strong class="metric-value">—</strong></div>
+              </div>
+              <span class="demo">демо-данные</span>
+            </article>
+            <div class="component-list">
+              <label class="field">Адрес<input class="focused" value="ул. Ленина, д. 25" /></label>
+              <label class="field">Слой<select><option>Схема карты</option></select></label>
+              <div class="switch-row"><span>Объекты на карте</span><span class="switch" role="img" aria-label="Включено"></span></div>
+              <div class="choice-row"><label class="choice"><input type="radio" name="radius-berry" checked /> 1 км</label><label class="choice"><input type="checkbox" checked /> Радиус</label></div>
+              <label class="range-row"><span>Радиус</span><input type="range" min="500" max="2000" value="1000" /></label>
+              <div class="tabs"><span class="active">Объекты</span><span>Карта</span></div>
+              <div class="button-row"><button class="primary" type="button">Выбрать точку</button><button class="secondary" type="button">Сбросить</button></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
