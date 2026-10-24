@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data/
+*.pdf
+discover_log.json
+report.html
