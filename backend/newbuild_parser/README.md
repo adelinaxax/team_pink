@@ -20,3 +20,27 @@ python crawler.py delete --all            # очистить базу полно
 
 python report.py                          # собрать report.html
 
+python geo.py scan                        # найти кадастровые номера в PDF (п. 12.3.1)
+python geo.py resolve                     # запросить НСПД: адрес, координаты, полигон
+python geo.py resolve --retry             # + повторить not_found
+python geo.py resolve --force             # + перезаписать уже ok (обновить)
+python geo.py resolve --object <id>       # только один объект
+python geo.py show                        # что записалось (все участки)
+python geo.py plot list <id>              # участки одного объекта
+python geo.py debug файл.pdf              # диагностика: что видно вокруг п. 12.3.1
+
+(Названия ЖК из OpenStreetMap)
+python geo_osm.py run                     # все ok-участки без названия
+python geo_osm.py run --force             # перезапросить уже заполненные
+python geo_osm.py show                    # что записалось
+
+(Вручную)
+python geo.py plot add <id> <кад.номер>            # добавить участок
+python geo.py plot remove <id> <кад.номер>         # удалить участок
+python geo.py address <id> "Казань, ул. ..."       # адрес вручную
+python geo.py address <id> --clear                 # сбросить ручной адрес
+python geo.py set <id> 55.78 49.12                 # координаты вручную
+
+## Заметки
+
+- `geo.py resolve` запускать **без VPN**, только российйское IP

@@ -1,2 +1,4 @@
 pymupdf>=1.24
 httpx>=0.27
+pynspd>=1.0
+shapely>=2.0
