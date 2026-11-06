@@ -147,7 +147,7 @@ def _post_one(endpoint: str, query: str, timeout: float) -> tuple[int, dict | No
         return -1, None
 
 
-def query_overpass(lat: float, lon: float, radius: float = 80,
+def query_overpass(lat: float, lon: float, radius: float = 50,
                    debug: bool = False) -> list:
     """Пробует все зеркала по очереди; на каждом - до RETRY_ATTEMPTS попыток."""
     query = _build_query(lat, lon, radius)

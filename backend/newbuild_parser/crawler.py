@@ -181,28 +181,94 @@ class Parser:
             if value_text is None and y_next is None and len(band) <= 12:
                 self.pending = (item, col_x)
 
+# «Дата первичного размещения: 28.09.2018» — вырезаем из текста ДО любого поиска.
+# Ловит варианты: «Дата первичного размещения», «дата первичного размещения 28.09.2018»,
+# «Первичное размещение: 28.09.2018», с табами/переносами внутри.
+FIRST_PLACEMENT_RE = re.compile(
+    r"(?:Дат[аы][\s\S]{0,40}?)?"
+    r"первичн\w*[\s\S]{0,40}?размещени\w*"
+    r"[\s\S]{0,30}?\d{1,2}\.\d{1,2}\.\d{4}",
+    re.I,
+)
+
+
+def _strip_first_placement(text: str) -> str:
+    """Убирает из текста упоминания «даты первичного размещения» вместе с датой."""
+    return FIRST_PLACEMENT_RE.sub(" ", text)
+
+
+def _find_decl_date(text: str) -> str | None:
+    """Дата самой декларации. Первичное размещение уже вырезано из text."""
+
+    # 1) № <номер> от/на/по состоянию на <дата>
+    m = re.search(
+        r"№\s*[^\s]+\s+(?:от|на|по\s+состоянию\s+на)\s+"
+        r"(\d{1,2}\.\d{1,2}\.\d{4})",
+        text, re.I)
+    if m:
+        return m.group(1)
+
+    # 2) «Дата подачи декларации: 29.12.2018» (порядок слов может быть любой)
+    m = re.search(
+        r"Дат[аы][\s\S]{0,40}?(?:подачи|декларации)[\s\S]{0,40}?"
+        r"(\d{1,2}\.\d{1,2}\.\d{4})",
+        text, re.I)
+    if m:
+        return m.group(1)
+
+    # 3) «Декларация … дата … 29.12.2018»
+    m = re.search(
+        r"деклараци[\s\S]{0,80}?(\d{1,2}\.\d{1,2}\.\d{4})",
+        text, re.I)
+    if m:
+        return m.group(1)
+
+    # 4) запасной: первая дата в пределах 200 символов после «№»
+    m_num = re.search(r"№\s*[0-9][\w\-/]+", text)
+    if m_num:
+        around = text[m_num.start(): m_num.start() + 200]
+        m_date = re.search(r"(\d{1,2}\.\d{1,2}\.\d{4})", around)
+        if m_date:
+            return m_date.group(1)
+
+    return None
+
+
 def extract_meta(path: Path) -> dict:
-    """Ищет номер, дату и АДРЕС в шапке или в п.9.2"""
+    """Ищет номер, дату декларации и АДРЕС в шапке или в п.9.2"""
     meta = {"number": None, "date": None, "address": None}
     with fitz.open(path) as doc:
         text = doc[0].get_text("text")
-        text_clean = clean(text)
-        m = re.search(r"№\s*([^\s]+)\s+от\s+(\d{1,2}\.\d{2}\.\d{4})", text_clean)
+        text_clean = _strip_first_placement(clean(text))
+
+        m = re.search(r"№\s*([^\s]+)", text_clean)
         if m:
-            meta["number"], meta["date"] = m.group(1), parse_date(m.group(2))
-        
-        m = re.search(r"по адресу:\s*(.+?)(?:\s+Дата первичного размещения|$)", text_clean, re.I)
-        if m: meta["address"] = m.group(1)[:500]
-            
+            meta["number"] = m.group(1)
+
+        raw_date = _find_decl_date(text_clean)
+        if raw_date:
+            meta["date"] = parse_date(raw_date)
+
+        m = re.search(r"по адресу:\s*(.+?)(?:\s+Дата первичного размещения|$)",
+                      text_clean, re.I)
+        if m:
+            meta["address"] = m.group(1)[:500]
+
         if not meta["address"]:
             for page in doc:
                 page_text = page.get_text("text")
-                m_addr = re.search(r"9\.2\.17\s+Уточнение адреса:\s*(.+?)(?=\n|9\.2)", page_text, re.I)
+                m_addr = re.search(
+                    r"9\.2\.17\s+Уточнение адреса:\s*(.+?)(?=\n|9\.2)",
+                    page_text, re.I)
                 if m_addr:
-                    meta["address"] = clean(m_addr.group(1)); break
-                m_street = re.search(r"9\.2\.10\s+Наименование улицы:\s*(.+?)(?=\n|9\.2)", page_text, re.I)
+                    meta["address"] = clean(m_addr.group(1))
+                    break
+                m_street = re.search(
+                    r"9\.2\.10\s+Наименование улицы:\s*(.+?)(?=\n|9\.2)",
+                    page_text, re.I)
                 if m_street:
-                    meta["address"] = clean(m_street.group(1)); break
+                    meta["address"] = clean(m_street.group(1))
+                    break
     return meta
 
 def parse_declaration(path: Path) -> tuple[list[dict], int]:
