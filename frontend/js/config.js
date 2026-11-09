@@ -14,6 +14,7 @@ window.APP_CONFIG = Object.freeze({
         label: 'Спутник',
         style: {
           version: 8,
+          glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
           sources: {
             imagery: {
               type: 'raster',

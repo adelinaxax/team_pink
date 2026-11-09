@@ -158,6 +158,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+backend/newbuild_parser/data/novostroyki.db
 
 # Spyder project settings
 .spyderproject

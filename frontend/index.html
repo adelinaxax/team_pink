@@ -19,7 +19,12 @@
           <form id="place-search" class="place-search" role="search">
             <label class="visually-hidden" for="place-query">Адрес или координаты</label>
             <input id="place-query" type="search" placeholder="Адрес или 55.79, 49.12" autocomplete="off" />
-            <button type="submit" aria-label="Найти место" title="Найти место">↵</button>
+            <button type="submit" aria-label="Найти место" title="Найти место">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                <circle cx="10.8" cy="10.8" r="6.8" />
+                <path d="m16 16 4.2 4.2" />
+              </svg>
+            </button>
           </form>
           <p id="search-status" class="search-status" role="status" aria-live="polite" hidden></p>
           <div id="results-summary" class="results-summary" hidden>
