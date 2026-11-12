@@ -1,8 +1,8 @@
 """
 geo.py - адрес и координаты ЖК по кадастровому номеру земельного участка (п. 12.3.1 декларации).
 
-Работает с той же базой (data/novostroyki.db), добавляет только свои таблицы
-object_plots и object_geo - существующие данные не трогает.
+Работает с таблицами object_plots и object_geo в Neon PostgreSQL.
+Схему не создаёт и не изменяет.
 
     python geo.py scan                    # найти кадастровые номера в PDF (папка pdf_files)
     python geo.py debug файл.pdf          # если номер не нашёлся: что видно вокруг п. 12.3.1
@@ -32,13 +32,13 @@ import argparse
 import json
 import math
 import re
-import sqlite3
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
 import httpx
+from db import connect
 
 try:
     import pymupdf as fitz
@@ -53,9 +53,9 @@ except ImportError:
     HAS_PYNSPD = False
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "data" / "novostroyki.db"
 PDF_DIR = BASE_DIR / "pdf_files"
 DEBUG_DIR = BASE_DIR / "data" / "nspd_debug"
+
 
 NSPD_URL = "https://nspd.gov.ru/api/geoportal/v2/search/geoportal"
 NSPD_HEADERS = {"Referer": "https://nspd.gov.ru/map?thematic=PKK",
@@ -67,62 +67,8 @@ CAD_RE = re.compile(r"\b\d{2}:\d{2}:\d{6,7}:\d+\b")
 CAD_STRICT = re.compile(r"\d{2}:\d{2}:\d{4,7}:\d{1,7}")
 CAD_LOOSE = re.compile(r"(?<!\d)(\d{2}:\d{2}:\d{4,7}:\d{1,7})(?!\d)")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS object_plots (
-    object_id   TEXT NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
-    cadastral   TEXT NOT NULL,
-    lat REAL, lon REAL,
-    address_egrn TEXT,
-    geometry_json TEXT,
-    status      TEXT NOT NULL DEFAULT 'new',
-    error       TEXT,
-    checked_at  TEXT,
-    PRIMARY KEY (object_id, cadastral)
-);
-CREATE TABLE IF NOT EXISTS object_geo (
-    object_id   TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
-    lat REAL, lon REAL,
-    address     TEXT,
-    address_source TEXT,
-    source      TEXT,
-    quality     TEXT,
-    updated_at  TEXT
-);
-"""
-
-
 def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
-
-
-def _migrate(con: sqlite3.Connection) -> None:
-    """Добавляет недостающие колонки в старые базы. Безопасно вызывать каждый раз."""
-    have_plots = {r["name"] for r in con.execute("PRAGMA table_info(object_plots)")}
-    if "geometry_json" not in have_plots:
-        con.execute("ALTER TABLE object_plots ADD COLUMN geometry_json TEXT")
-
-    have_geo = {r["name"] for r in con.execute("PRAGMA table_info(object_geo)")}
-    if "address_source" not in have_geo:
-        con.execute("ALTER TABLE object_geo ADD COLUMN address_source TEXT")
-        con.execute("""
-            UPDATE object_geo SET address_source = CASE
-                WHEN source = 'manual'    THEN 'manual'
-                WHEN source = 'nominatim' THEN 'nominatim'
-                WHEN source = 'nspd_plot' THEN 'nspd'
-            END
-            WHERE address IS NOT NULL
-        """)
-    con.commit()
-
-
-def connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    con.executescript(SCHEMA)
-    _migrate(con)
-    return con
 
 
 # =================== 1. кадастровые номера из PDF ==========================
@@ -206,10 +152,10 @@ def cmd_scan(folder: Path, rescan_all: bool = False) -> None:
             print(f"[{n}/{len(files)}] {f.name}: пропущен (в имени нет obj<ID>)")
             continue
         oid = m.group(1)
-        if not con.execute("SELECT 1 FROM objects WHERE id=?", (oid,)).fetchone():
+        if not con.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone():
             print(f"[{n}/{len(files)}] {f.name}: объекта {oid} нет в базе - сначала python crawler.py ingest")
             continue
-        if not rescan_all and con.execute("SELECT 1 FROM object_plots WHERE object_id=?", (oid,)).fetchone():
+        if not rescan_all and con.execute("SELECT 1 FROM object_plots WHERE object_id=%s", (oid,)).fetchone():
             print(f"[{n}/{len(files)}] {f.name}: объект {oid} - участок уже известен, пропуск")
             continue
         try:
@@ -223,7 +169,9 @@ def cmd_scan(folder: Path, rescan_all: bool = False) -> None:
             continue
         new = 0
         for c in cads:
-            cur = con.execute("INSERT OR IGNORE INTO object_plots (object_id, cadastral) VALUES (?,?)",
+            cur = con.execute(
+                "INSERT INTO object_plots (object_id, cadastral) VALUES (%s, %s) "
+                "ON CONFLICT (object_id, cadastral) DO NOTHING",
                               (oid, c))
             new += cur.rowcount
         con.commit()
@@ -446,16 +394,18 @@ def _get_with_retry(fn, attempts: int = 3):
 
 
 # =================== 4. пересборка object_geo ==============================
-def rebuild_object_geo(con: sqlite3.Connection) -> None:
+def rebuild_object_geo(con) -> None:
     """object_geo = центр участков из НСПД; ручные координаты и адрес не трогаем."""
     rows = con.execute("""
         SELECT object_id, AVG(lat) AS lat, AVG(lon) AS lon,
                (SELECT address_egrn FROM object_plots p2
                  WHERE p2.object_id = p.object_id AND p2.address_egrn IS NOT NULL LIMIT 1) AS addr
-        FROM object_plots p WHERE status='ok' GROUP BY object_id""").fetchall()
+        FROM object_plots p
+        JOIN objects o ON o.id = p.object_id
+        WHERE p.status='ok' GROUP BY object_id""").fetchall()
     for r in rows:
         cur = con.execute(
-            "SELECT source, address_source FROM object_geo WHERE object_id=?",
+            "SELECT source, address_source FROM object_geo WHERE object_id=%s",
             (r["object_id"],)).fetchone()
         if cur and cur["source"] == "manual":
             continue
@@ -463,7 +413,7 @@ def rebuild_object_geo(con: sqlite3.Connection) -> None:
         con.execute("""
             INSERT INTO object_geo
               (object_id, lat, lon, address, address_source, source, quality, updated_at)
-            VALUES (?, ?, ?, ?, ?, 'nspd_plot', 'plot', ?)
+            VALUES (%s, %s, %s, %s, %s, 'nspd_plot', 'plot', %s)
             ON CONFLICT(object_id) DO UPDATE SET
               lat = excluded.lat,
               lon = excluded.lon,
@@ -493,13 +443,14 @@ def cmd_resolve(force: bool, retry: bool, limit: int | None,
     else:
         states = ["new", "error"] + (["not_found"] if retry else [])
 
-    sql = (f"SELECT object_id, cadastral FROM object_plots "
-           f"WHERE status IN ({','.join('?' * len(states))})")
+    sql = (f"SELECT p.object_id, p.cadastral FROM object_plots p "
+           f"JOIN objects o ON o.id = p.object_id "
+           f"WHERE p.status IN ({','.join(['%s'] * len(states))})")
     params: list = list(states)
     if object_id:
-        sql += " AND object_id = ?"
+        sql += " AND p.object_id = %s"
         params.append(object_id)
-    sql += " ORDER BY object_id, cadastral"
+    sql += " ORDER BY p.object_id, p.cadastral"
 
     todo = con.execute(sql, params).fetchall()
     if limit:
@@ -524,10 +475,15 @@ def cmd_resolve(force: bool, retry: bool, limit: int | None,
     if use_nominatim:
         _nominatim_fallback(con, insecure)
 
-    ok = con.execute("SELECT COUNT(*) FROM object_plots WHERE status='ok'").fetchone()[0]
-    total = con.execute("SELECT COUNT(*) FROM object_plots").fetchone()[0]
+    ok = con.execute(
+        "SELECT COUNT(*) AS count FROM object_plots WHERE status='ok'"
+    ).fetchone()["count"]
+    total = con.execute(
+        "SELECT COUNT(*) AS count FROM object_plots"
+    ).fetchone()["count"]
     with_geo = con.execute(
-        "SELECT COUNT(*) FROM object_plots WHERE geometry_json IS NOT NULL").fetchone()[0]
+        "SELECT COUNT(*) AS count FROM object_plots WHERE geometry_json IS NOT NULL"
+    ).fetchone()["count"]
     print(f"\nИтого: ok {ok} / {total} участков, из них с полигоном: {with_geo}.")
 
 
@@ -540,9 +496,9 @@ def _resolve_with_pynspd(con, todo, delay, debug) -> None:
                 if res:
                     con.execute("""
                         UPDATE object_plots
-                           SET lat=?, lon=?, address_egrn=?, geometry_json=?,
-                               status='ok', error=NULL, checked_at=?
-                         WHERE object_id=? AND cadastral=?
+                           SET lat=%s, lon=%s, address_egrn=%s, geometry_json=%s,
+                               status='ok', error=NULL, checked_at=%s
+                         WHERE object_id=%s AND cadastral=%s
                     """, (res["lat"], res["lon"], res["address"],
                           json.dumps(res["geometry"], ensure_ascii=False, default=str)
                           if res.get("geometry") else None,
@@ -552,14 +508,15 @@ def _resolve_with_pynspd(con, todo, delay, debug) -> None:
                           f"{res['lat']:.5f}, {res['lon']:.5f}  {short}")
                 else:
                     con.execute("""
-                        UPDATE object_plots SET status='not_found', checked_at=?
-                         WHERE object_id=? AND cadastral=?
+                        UPDATE object_plots SET status='not_found', checked_at=%s
+                         WHERE object_id=%s AND cadastral=%s
                     """, (now(), oid, cad))
                     print(f"[{n}/{len(todo)}] {cad} (объект {oid}): НЕ НАЙДЕН в НСПД")
             except Exception as exc:
+                con.rollback()
                 con.execute("""
-                    UPDATE object_plots SET status='error', error=?, checked_at=?
-                     WHERE object_id=? AND cadastral=?
+                    UPDATE object_plots SET status='error', error=%s, checked_at=%s
+                     WHERE object_id=%s AND cadastral=%s
                 """, (f"{type(exc).__name__}: {str(exc)[:250]}", now(), oid, cad))
                 print(f"[{n}/{len(todo)}] {cad}: ОШИБКА: {type(exc).__name__}: {exc}")
             con.commit()
@@ -576,9 +533,9 @@ def _resolve_with_httpx(con, todo, delay, debug, insecure) -> None:
                 if res:
                     con.execute("""
                         UPDATE object_plots
-                           SET lat=?, lon=?, address_egrn=?, geometry_json=?,
-                               status='ok', error=NULL, checked_at=?
-                         WHERE object_id=? AND cadastral=?
+                           SET lat=%s, lon=%s, address_egrn=%s, geometry_json=%s,
+                               status='ok', error=NULL, checked_at=%s
+                         WHERE object_id=%s AND cadastral=%s
                     """, (res["lat"], res["lon"], res["address"],
                           json.dumps(res["geometry"], ensure_ascii=False, default=str)
                           if res.get("geometry") else None,
@@ -587,22 +544,24 @@ def _resolve_with_httpx(con, todo, delay, debug, insecure) -> None:
                           f"{res['lat']:.5f}, {res['lon']:.5f}  {res['address'] or ''}")
                 else:
                     con.execute("""
-                        UPDATE object_plots SET status='not_found', checked_at=?
-                         WHERE object_id=? AND cadastral=?
+                        UPDATE object_plots SET status='not_found', checked_at=%s
+                         WHERE object_id=%s AND cadastral=%s
                     """, (now(), oid, cad))
                     print(f"[{n}/{len(todo)}] {cad} (объект {oid}): НЕ НАЙДЕН в НСПД")
             except httpx.ConnectError as exc:
                 hint = (" (ошибка сертификата - попробуйте --insecure)"
                         if "CERTIFICATE" in str(exc).upper() else "")
+                con.rollback()
                 con.execute("""
-                    UPDATE object_plots SET status='error', error=?, checked_at=?
-                     WHERE object_id=? AND cadastral=?
+                    UPDATE object_plots SET status='error', error=%s, checked_at=%s
+                     WHERE object_id=%s AND cadastral=%s
                 """, (str(exc)[:300], now(), oid, cad))
                 print(f"[{n}/{len(todo)}] {cad}: ОШИБКА соединения{hint}: {exc}")
             except Exception as exc:
+                con.rollback()
                 con.execute("""
-                    UPDATE object_plots SET status='error', error=?, checked_at=?
-                     WHERE object_id=? AND cadastral=?
+                    UPDATE object_plots SET status='error', error=%s, checked_at=%s
+                     WHERE object_id=%s AND cadastral=%s
                 """, (str(exc)[:300], now(), oid, cad))
                 print(f"[{n}/{len(todo)}] {cad}: ОШИБКА: {exc}")
             con.commit()
@@ -627,7 +586,7 @@ def _nominatim_fallback(con, insecure: bool) -> None:
                 con.execute("""
                     INSERT INTO object_geo
                       (object_id, lat, lon, address, address_source, source, quality, updated_at)
-                    VALUES (?,?,?,?, 'nominatim', 'nominatim', 'street', ?)
+                    VALUES (%s, %s, %s, %s, 'nominatim', 'nominatim', 'street', %s)
                 """, (r["id"], pos[0], pos[1], r["address"], now()))
                 print(f"Nominatim, объект {r['id']}: {pos[0]:.5f}, {pos[1]:.5f}  "
                       f"({r['address'][:60]})")
@@ -664,7 +623,7 @@ def cmd_plot_list(oid: str) -> None:
     rows = con.execute("""
         SELECT cadastral, status, lat, lon, address_egrn, error,
                (geometry_json IS NOT NULL) AS has_geom
-          FROM object_plots WHERE object_id=? ORDER BY cadastral""", (oid,)).fetchall()
+          FROM object_plots WHERE object_id=%s ORDER BY cadastral""", (oid,)).fetchall()
     if not rows:
         print(f"У объекта {oid} участков нет")
         return
@@ -688,15 +647,16 @@ def _validate_cadastral(s: str) -> str:
 def cmd_plot_add(oid: str, cad: str) -> None:
     con = connect()
     cad = _validate_cadastral(cad)
-    if not con.execute("SELECT 1 FROM objects WHERE id=?", (oid,)).fetchone():
+    if not con.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone():
         sys.exit(f"Объекта {oid} нет в базе - сначала python crawler.py ingest")
     other = con.execute(
-        "SELECT object_id FROM object_plots WHERE cadastral=? AND object_id<>?",
+        "SELECT object_id FROM object_plots WHERE cadastral=%s AND object_id<>%s",
         (cad, oid)).fetchone()
     if other:
         print(f"  (!) этот участок уже привязан к объекту {other['object_id']}")
     cur = con.execute(
-        "INSERT OR IGNORE INTO object_plots (object_id, cadastral) VALUES (?,?)", (oid, cad))
+        "INSERT INTO object_plots (object_id, cadastral) VALUES (%s, %s) "
+        "ON CONFLICT (object_id, cadastral) DO NOTHING", (oid, cad))
     con.commit()
     if cur.rowcount:
         print(f"Объект {oid}: добавлен участок {cad} (статус new - не забудьте python geo.py resolve)")
@@ -708,15 +668,15 @@ def cmd_plot_remove(oid: str, cad: str) -> None:
     con = connect()
     cad = _validate_cadastral(cad)
     row = con.execute(
-        "SELECT status FROM object_plots WHERE object_id=? AND cadastral=?",
+        "SELECT status FROM object_plots WHERE object_id=%s AND cadastral=%s",
         (oid, cad)).fetchone()
     if not row:
         sys.exit(f"У объекта {oid} нет участка {cad}")
-    con.execute("DELETE FROM object_plots WHERE object_id=? AND cadastral=?", (oid, cad))
+    con.execute("DELETE FROM object_plots WHERE object_id=%s AND cadastral=%s", (oid, cad))
     con.commit()
     remaining = con.execute(
-        "SELECT COUNT(*) AS n, COALESCE(SUM(status='ok'), 0) AS n_ok "
-        "FROM object_plots WHERE object_id=?", (oid,)).fetchone()
+        "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE status='ok') AS n_ok "
+        "FROM object_plots WHERE object_id=%s", (oid,)).fetchone()
     msg = f"Объект {oid}: участок {cad} удален"
     if remaining["n_ok"] == 0:
         msg += "  (у объекта не осталось подтвержденных участков - координаты из НСПД больше не пересчитаются)"
@@ -728,12 +688,12 @@ def cmd_plot_remove(oid: str, cad: str) -> None:
 
 def cmd_address(oid: str, address: str | None, clear: bool = False) -> None:
     con = connect()
-    if not con.execute("SELECT 1 FROM objects WHERE id=?", (oid,)).fetchone():
+    if not con.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone():
         sys.exit(f"Объекта {oid} нет в базе")
     if clear:
         cur = con.execute(
-            "UPDATE object_geo SET address=NULL, address_source=NULL, updated_at=? "
-            "WHERE object_id=? AND address_source='manual'",
+            "UPDATE object_geo SET address=NULL, address_source=NULL, updated_at=%s "
+            "WHERE object_id=%s AND address_source='manual'",
             (now(), oid))
         con.commit()
         print(f"Объект {oid}: ручной адрес сброшен" if cur.rowcount
@@ -743,7 +703,7 @@ def cmd_address(oid: str, address: str | None, clear: bool = False) -> None:
         sys.exit('Укажите адрес: python geo.py address 21645 "Казань, ул. ..." '
                  'или --clear для сброса')
     con.execute("""INSERT INTO object_geo (object_id, address, address_source, updated_at)
-                   VALUES (?, ?, 'manual', ?)
+                   VALUES (%s, %s, 'manual', %s)
                    ON CONFLICT(object_id) DO UPDATE SET
                      address=excluded.address,
                      address_source='manual',
@@ -754,12 +714,12 @@ def cmd_address(oid: str, address: str | None, clear: bool = False) -> None:
 
 def cmd_set(oid: str, lat: float, lon: float, address: str | None) -> None:
     con = connect()
-    if not con.execute("SELECT 1 FROM objects WHERE id=?", (oid,)).fetchone():
+    if not con.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone():
         sys.exit(f"Объекта {oid} нет в базе.")
     if address:
         con.execute("""INSERT INTO object_geo
                          (object_id, lat, lon, address, address_source, source, quality, updated_at)
-                       VALUES (?,?,?,?, 'manual', 'manual', 'manual', ?)
+                       VALUES (%s, %s, %s, %s, 'manual', 'manual', 'manual', %s)
                        ON CONFLICT(object_id) DO UPDATE SET
                          lat=excluded.lat, lon=excluded.lon,
                          address=excluded.address, address_source='manual',
@@ -768,7 +728,7 @@ def cmd_set(oid: str, lat: float, lon: float, address: str | None) -> None:
     else:
         con.execute("""INSERT INTO object_geo
                          (object_id, lat, lon, source, quality, updated_at)
-                       VALUES (?,?,?, 'manual', 'manual', ?)
+                       VALUES (%s, %s, %s, 'manual', 'manual', %s)
                        ON CONFLICT(object_id) DO UPDATE SET
                          lat=excluded.lat, lon=excluded.lon,
                          source='manual', quality='manual', updated_at=excluded.updated_at""",

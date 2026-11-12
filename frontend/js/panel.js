@@ -109,7 +109,7 @@
     item.className = 'object-card';
     item.dataset.objectId = String(object.id);
     item.tabIndex = 0;
-    item.setAttribute('aria-label', `${object.number}. ${object.name}, ${formatDistance(object.distance_m)}`);
+    item.setAttribute('aria-label', `${object.number}. ${object.name}, ID ${object.id}, ${formatDistance(object.distance_m)}`);
 
     const cardHeading = document.createElement('div');
     cardHeading.className = 'object-card-heading';
@@ -117,7 +117,7 @@
     number.className = 'object-number';
     number.textContent = String(object.number);
     const name = document.createElement('h3');
-    name.textContent = object.name;
+    name.textContent = `${object.name} (ID: ${object.id})`;
     cardHeading.append(number, name);
 
     const address = document.createElement('p');

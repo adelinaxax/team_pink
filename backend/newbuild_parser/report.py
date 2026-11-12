@@ -1,9 +1,9 @@
-import sqlite3
 from datetime import datetime
 from pathlib import Path
 from html import escape
 
-DB_PATH = Path(__file__).resolve().parent / "data" / "novostroyki.db"
+from db import connect
+
 OUT_PATH = Path(__file__).resolve().parent / "report.html"
 
 
@@ -82,59 +82,48 @@ def osm_badge(osm_type: str | None) -> str:
 
 
 def build_report():
-    if not DB_PATH.exists():
-        print(f"База не найдена: {DB_PATH}")
-        return
-    con = sqlite3.connect(DB_PATH)
-    con.row_factory = sqlite3.Row
-    cur = con.cursor()
+    con = connect()
 
     # Координаты и адрес из geo.py / geo_nspd.py: таблица object_geo
-    has_geo = cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='object_geo'").fetchone() is not None
-    geo_cols = ("g.lat AS lat, g.lon AS lon, g.address AS geo_address, g.source AS geo_source"
-                if has_geo else "NULL AS lat, NULL AS lon, NULL AS geo_address, NULL AS geo_source")
-    geo_join = "LEFT JOIN object_geo g ON g.object_id = o.id" if has_geo else ""
-
-    # Кадастровые номера и адрес участков из geo_nspd.py
-    has_plots = cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='object_plots'").fetchone() is not None
-
-    # Названия ЖК из OSM (geo_osm.py). Колонки может не быть - тогда NULL.
-    plots_cols = {r["name"] for r in cur.execute("PRAGMA table_info(object_plots)")} if has_plots else set()
-    has_osm = "osm_name" in plots_cols
-    has_osm_type = "osm_type" in plots_cols
-
     # Все объекты, у которых есть декларации
-    objs = cur.execute(f"""
-        SELECT o.id, o.name, o.address, {geo_cols},
+    objs = con.execute("""
+        SELECT o.id, o.name, o.address,
+               g.lat AS lat, g.lon AS lon, g.address AS geo_address,
+               g.source AS geo_source,
                COUNT(d.id) AS n,
                MIN(d.doc_date) AS d0,
                MAX(d.doc_date) AS d1
         FROM objects o
         JOIN documents d ON d.object_id = o.id AND d.status = 'parsed'
-        {geo_join}
-        GROUP BY o.id
+        LEFT JOIN object_geo g ON g.object_id = o.id
+        GROUP BY o.id, g.lat, g.lon, g.address, g.source
         ORDER BY o.name
     """).fetchall()
 
-    total_docs = cur.execute("SELECT COUNT(*) FROM documents WHERE status='parsed'").fetchone()[0]
-    total_items = cur.execute("SELECT COUNT(*) FROM declaration_items").fetchone()[0]
-    last_date = cur.execute("SELECT MAX(doc_date) FROM documents").fetchone()[0]
+    total_docs = con.execute(
+        "SELECT COUNT(*) AS count FROM documents WHERE status='parsed'"
+    ).fetchone()["count"]
+    total_items = con.execute(
+        "SELECT COUNT(*) AS count FROM declaration_items"
+    ).fetchone()["count"]
+    last_date = con.execute(
+        "SELECT MAX(doc_date) AS last_date FROM documents"
+    ).fetchone()["last_date"]
 
-    total_with_plot = (cur.execute(
-        "SELECT COUNT(DISTINCT object_id) FROM object_plots WHERE status='ok'"
-    ).fetchone()[0] if has_plots else 0)
+    total_with_plot = con.execute(
+        "SELECT COUNT(DISTINCT object_id) AS count FROM object_plots WHERE status='ok'"
+    ).fetchone()["count"]
 
-    total_with_osm = (cur.execute(
-        "SELECT COUNT(DISTINCT object_id) FROM object_plots WHERE osm_name IS NOT NULL"
-    ).fetchone()[0] if has_osm else 0)
+    total_with_osm = con.execute(
+        "SELECT COUNT(DISTINCT object_id) AS count FROM object_plots WHERE osm_name IS NOT NULL"
+    ).fetchone()["count"]
 
-    blocks = []
-    for o in objs:
-        # Декларации объекта с ключевыми показателями
-        rows = cur.execute("""
-            SELECT d.doc_date, d.decl_number,
+    documents_by_object: dict[str, list[dict]] = {}
+    plot_rows_by_object: dict[str, list[dict]] = {}
+    object_ids = [o["id"] for o in objs]
+    if object_ids:
+        rows = con.execute("""
+            SELECT d.object_id, d.doc_date, d.decl_number,
                    MAX(CASE WHEN i.code='15.1.1' THEN i.value_num END) AS flats,
                    MAX(CASE WHEN i.code='15.1.2' THEN i.value_num END) AS nonres,
                    MAX(CASE WHEN i.code='15.1.2.1' THEN i.value_num END) AS parking,
@@ -143,10 +132,25 @@ def build_report():
                    SUM(CASE WHEN i.code LIKE '19.7.3.1.1.%' THEN i.value_num END) AS ddu_rub
             FROM documents d
             LEFT JOIN declaration_items i ON i.document_id = d.id
-            WHERE d.object_id = ? AND d.status = 'parsed'
+            WHERE d.object_id = ANY(%s) AND d.status = 'parsed'
             GROUP BY d.id
-            ORDER BY d.doc_date DESC
-        """, (o["id"],)).fetchall()
+            ORDER BY d.object_id, d.doc_date DESC
+        """, (object_ids,)).fetchall()
+        for row in rows:
+            documents_by_object.setdefault(row["object_id"], []).append(row)
+
+        rows = con.execute("""
+            SELECT object_id, cadastral, status, osm_name, osm_type
+            FROM object_plots
+            WHERE object_id = ANY(%s)
+            ORDER BY object_id, cadastral
+        """, (object_ids,)).fetchall()
+        for row in rows:
+            plot_rows_by_object.setdefault(row["object_id"], []).append(row)
+
+    blocks = []
+    for o in objs:
+        rows = documents_by_object.get(o["id"], [])
 
         points = [(r["doc_date"], r["ddu_flats"]) for r in rows
                   if r["doc_date"] and r["ddu_flats"]]
@@ -170,18 +174,7 @@ def build_report():
         address = o["geo_address"] or o["address"] or "адрес не указан"
 
         # ---- участки: кадастровый номер + статус + название из OSM ----
-        if has_plots:
-            select_cols = ["cadastral", "status"]
-            if has_osm:
-                select_cols.append("osm_name")
-            if has_osm_type:
-                select_cols.append("osm_type")
-            plot_rows = cur.execute(
-                f"SELECT {', '.join(select_cols)} FROM object_plots "
-                f"WHERE object_id = ? ORDER BY cadastral",
-                (o["id"],)).fetchall()
-        else:
-            plot_rows = []
+        plot_rows = plot_rows_by_object.get(o["id"], [])
 
         # Собираем кадастровые бейджи
         if plot_rows:
@@ -201,10 +194,9 @@ def build_report():
         osm_name = None
         osm_type = None
         for pr in plot_rows:
-            if has_osm and pr["osm_name"]:
+            if pr["osm_name"]:
                 osm_name = pr["osm_name"]
-                if has_osm_type:
-                    osm_type = pr["osm_type"]
+                osm_type = pr["osm_type"]
                 break
 
         osm_html = ""

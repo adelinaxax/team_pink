@@ -177,7 +177,7 @@
     content.className = 'object-popup';
     const name = document.createElement('strong');
     name.className = 'object-popup-title';
-    name.textContent = object.name;
+    name.textContent = `${object.name} (ID: ${object.id})`;
     const address = document.createElement('p');
     address.className = 'object-popup-address';
     address.textContent = object.address;

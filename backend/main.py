@@ -1,19 +1,74 @@
 from __future__ import annotations
 
-import json
+import logging
 import math
+import re
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.database import dispose_engine, get_session
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_FILE = PROJECT_ROOT / "data" / "objects.json"
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
+logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Анализ рынка новостроек Казани", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    yield
+    await dispose_engine()
+
+
+app = FastAPI(
+    title="Анализ рынка новостроек Казани",
+    version="0.1.0",
+    lifespan=lifespan,
+)
 EARTH_RADIUS_METERS = 6_371_000
+KAZAN_MARKER = re.compile(r"\bг(?:ород)?\.?\s*Казань\b", re.IGNORECASE)
+OBJECTS_QUERY = text(
+    """
+    SELECT
+        o.id,
+        COALESCE(
+            (
+                SELECT NULLIF(BTRIM(p.osm_name), '')
+                FROM object_plots AS p
+                WHERE p.object_id = o.id
+                  AND NULLIF(BTRIM(p.osm_name), '') IS NOT NULL
+                ORDER BY p.osm_name
+                LIMIT 1
+            ),
+            CASE
+                WHEN NULLIF(BTRIM(o.name), '') IS NOT NULL
+                 AND LOWER(BTRIM(o.name)) <> LOWER('объект ' || o.id)
+                    THEN BTRIM(o.name)
+                ELSE 'Новостройка №' || o.id
+            END
+        ) AS name,
+        COALESCE(
+            NULLIF(BTRIM(g.address), ''),
+            CASE
+                WHEN CHAR_LENGTH(BTRIM(o.address)) <= 200
+                    THEN NULLIF(BTRIM(o.address), '')
+            END
+        ) AS address,
+        g.lat,
+        g.lon
+    FROM objects AS o
+    JOIN object_geo AS g ON g.object_id = o.id
+    WHERE g.lat IS NOT NULL AND g.lon IS NOT NULL
+    ORDER BY o.id
+    """
+)
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -28,29 +83,54 @@ def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
     return 2 * EARTH_RADIUS_METERS * math.asin(math.sqrt(min(1.0, haversine)))
 
 
+def format_address(address: str | None) -> str:
+    if not address:
+        return "Адрес не указан"
+
+    matches = list(KAZAN_MARKER.finditer(address))
+    if matches:
+        address = address[matches[-1].end():]
+
+    address = address.strip(" \t\r\n,;:-–—.")
+    return address or "Адрес не указан"
+
+
 @app.get("/api/objects", response_model=list[dict[str, Any]])
 async def get_objects(
     lat: float | None = Query(default=None, ge=-90, le=90),
     lng: float | None = Query(default=None, ge=-180, le=180),
     radius: int = Query(default=1000, ge=500, le=2000),
+    session: AsyncSession = Depends(get_session),
 ) -> list[dict[str, Any]]:
-    """Return mock residential developments, optionally filtered around a point."""
+    """Return mapped developments, optionally filtered around a point."""
     if (lat is None) != (lng is None):
         raise HTTPException(status_code=422, detail="Параметры lat и lng нужно передавать вместе")
 
     try:
-        with DATA_FILE.open(encoding="utf-8") as objects_file:
-            objects = json.load(objects_file)
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=500, detail="Не удалось прочитать файл объектов") from exc
-
-    if not isinstance(objects, list):
-        raise HTTPException(status_code=500, detail="Файл объектов должен содержать список")
+        result = await session.execute(OBJECTS_QUERY)
+        objects = [
+            {
+                "id": str(row.id),
+                "name": row.name,
+                "address": format_address(row.address),
+                "lat": row.lat,
+                "lng": row.lon,
+                "price": None,
+                "sales_pace": None,
+            }
+            for row in result
+        ]
+    except SQLAlchemyError as exc:
+        logger.error("PostgreSQL request failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось получить объекты из базы данных",
+        ) from None
 
     if lat is not None and lng is not None:
         nearby = []
         for item in objects:
-            distance = haversine_meters(lat, lng, float(item["lat"]), float(item["lng"]))
+            distance = haversine_meters(lat, lng, item["lat"], item["lng"])
             if distance <= radius:
                 nearby.append({**item, "distance_m": round(distance)})
         return sorted(nearby, key=lambda item: item["distance_m"])

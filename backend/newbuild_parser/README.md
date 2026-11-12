@@ -1,4 +1,13 @@
-Парсер проектных деклараций новостроек Казани (наш.дом.рф) → SQLite → HTML-отчет.
+Парсер проектных деклараций новостроек Казани (наш.дом.рф) → Neon PostgreSQL → HTML-отчет.
+
+Все команды парсера используют `DATABASE_URL` из корневого `.env`. Перед запуском отключите VPN, если с ним Neon недоступен. Парсеры не создают и не меняют схему.
+
+Установите зависимости из корня проекта, затем запускайте команды из каталога парсера:
+
+```powershell
+python -m pip install -r backend/newbuild_parser/requirements.txt
+Set-Location backend\newbuild_parser
+```
 
 ## Куда класть файлы
 
@@ -13,7 +22,7 @@ PDF-декларации кладутся в папку `pdf_files/`
 Полный цикл — пять шагов, по порядку:
 
 1. **Загрузить PDF в базу** → `python crawler.py ingest pdf_files`
-   Парсит декларации, складывает в `data/novostroyki.db`.
+   Парсит декларации и записывает их в таблицы Neon `objects`, `documents` и `declaration_items`.
 2. **Найти кадастровые номера в PDF** → `python geo.py scan`
    Извлекает п. 12.3.1 (кадастровый номер участка) из каждого PDF.
 3. **Запросить НСПД по найденным участкам** → `python geo.py resolve`
@@ -23,19 +32,18 @@ PDF-декларации кладутся в папку `pdf_files/`
 5. **Собрать отчёт** → `python report.py`
    Читает всё из базы, генерирует `report.html`.
 
-Для обновления набора объектов на карте из корня проекта запустите `python backend/newbuild_parser/export_map.py`. Скрипт читает координаты из `object_geo`, названия из OSM (если они есть), убирает из адреса префикс до Казани и обновляет `data/objects.json`, не изменяя SQLite-базу.
+Для создания JSON-снимка объектов из корня проекта запустите `python backend/newbuild_parser/export_map.py`. Скрипт читает `objects`, `object_geo` и `object_plots` из Neon, убирает из адреса префикс до Казани и обновляет `data/objects.json`. FastAPI не использует этот экспорт: сайт получает данные напрямую из Neon PostgreSQL.
 
-Повторные прогоны: `geo.py resolve --force` обновляет уже найденные участки, `--retry` — повторяет `not_found`. `crawler.py ingest` пропускает PDF, которые уже в базе (по SHA-256).
+Повторные прогоны: `geo.py resolve --force` обновляет уже найденные участки, `--retry` — повторяет `not_found`. `crawler.py ingest` пропускает PDF, которые уже в базе (по SHA-256). Локальный `data/novostroyki.db` сохранён как резервная копия и парсерами больше не читается и не изменяется.
 
 ## Команды
 
-python crawler.py init                    # создать пустую базу
 python crawler.py ingest pdf_files        # загрузить все PDF из папки
 python crawler.py stats                   # сколько объектов/документов/значений в базе
 python crawler.py list                    # список ЖК с их id и числом деклараций
 python crawler.py delete --object <id>    # удалить ЖК целиком (все его декларации)
 python crawler.py delete --doc <id>       # удалить один документ
-python crawler.py delete --all            # очистить базу полностью
+python crawler.py delete --all            # удалить все данные — требует подтверждения
 
 python report.py                          # собрать report.html
 
@@ -62,4 +70,6 @@ python geo.py set <id> 55.78 49.12                 # координаты вру
 
 ## Заметки
 
-- `geo.py resolve` запускать **без VPN**, только российйское IP
+- Все команды парсера подключаются к Neon; перед запуском отключите VPN, если он блокирует соединение.
+- Команды `crawler.py delete` и `geo.py plot remove` изменяют данные в Neon. Используйте их только если действительно хотите изменить удалённую базу.
+- Схема Neon не создаётся и не мигрируется парсерами.

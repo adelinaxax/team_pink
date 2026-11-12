@@ -1,77 +1,21 @@
 import argparse
 import hashlib
-import html as _html
-import json
 import logging
-import os
 import re
-import sqlite3
-import tempfile
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
 import pymupdf as fitz
-import httpx
+
+from db import connect
 
 # ----------------------------- настройки ---------------------------------
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "data" / "novostroyki.db"
 TARGET_PREFIXES = ("15.1", "15.2", "19.7")
 MAX_PDF_MB = 150
 
 log = logging.getLogger("crawler")
-
-# ----------------------------- схема БД ----------------------------------
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS objects (
-    id          TEXT PRIMARY KEY,
-    name        TEXT,
-    address     TEXT,
-    developer   TEXT,
-    first_seen  TEXT,
-    last_seen   TEXT
-);
-
-CREATE TABLE IF NOT EXISTS documents (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    object_id   TEXT NOT NULL REFERENCES objects(id),
-    doc_date    TEXT,
-    decl_number TEXT,
-    url         TEXT NOT NULL,
-    sha256      TEXT,
-    size_bytes  INTEGER,
-    pages       INTEGER,
-    status      TEXT NOT NULL DEFAULT 'new',
-    error       TEXT,
-    fetched_at  TEXT,
-    parsed_at   TEXT,
-    UNIQUE (object_id, url)
-);
-
-CREATE TABLE IF NOT EXISTS declaration_items (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    code        TEXT NOT NULL,
-    seq         INTEGER NOT NULL DEFAULT 1,
-    label       TEXT,
-    value_text  TEXT,
-    value_num   REAL,
-    raw_text    TEXT,
-    UNIQUE (document_id, code, seq)
-);
-"""
-
-def connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    con.row_factory = sqlite3.Row
-    return con
-
-def init_db() -> None:
-    with connect() as con:
-        con.executescript(SCHEMA)
 
 def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
@@ -288,7 +232,6 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 def ingest_folder(target: Path) -> None:
-    init_db()
     files = [target] if target.is_file() else sorted(target.rglob("*.pdf"))
     if not files:
         print(f"В папке {target} не найдено PDF-файлов.")
@@ -300,7 +243,7 @@ def ingest_folder(target: Path) -> None:
             try:
                 # 1. Проверка на дубликаты (по хешу)
                 sha = file_sha256(f)
-                if con.execute("SELECT 1 FROM documents WHERE sha256=?", (sha,)).fetchone():
+                if con.execute("SELECT 1 FROM documents WHERE sha256=%s", (sha,)).fetchone():
                     print("  [ПРОПУСК] Этот файл уже есть в базе.")
                     continue
 
@@ -327,7 +270,7 @@ def ingest_folder(target: Path) -> None:
                 # 4. Сохранение в БД
                 con.execute("""
                     INSERT INTO objects (id, name, address, first_seen, last_seen) 
-                    VALUES (?, ?, ?, ?, ?) 
+                    VALUES (%s, %s, %s, %s, %s)
                     ON CONFLICT(id) DO UPDATE SET 
                         address=COALESCE(excluded.address, objects.address), 
                         last_seen=excluded.last_seen
@@ -335,25 +278,30 @@ def ingest_folder(target: Path) -> None:
 
                 doc_id = con.execute("""
                     INSERT INTO documents (object_id, doc_date, decl_number, url, sha256, size_bytes, pages, status, fetched_at, parsed_at) 
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'parsed', ?, ?)
-                """, (object_id, meta["date"], meta["number"], f"file:{f.name}", sha, f.stat().st_size, pages, now(), now())).lastrowid
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'parsed', %s, %s)
+                    RETURNING id
+                """, (object_id, meta["date"], meta["number"], f"file:{f.name}", sha, f.stat().st_size, pages, now(), now())).fetchone()["id"]
 
-                con.executemany("""
+                with con.cursor() as cur:
+                    cur.executemany("""
                     INSERT INTO declaration_items (document_id, code, seq, label, value_text, value_num, raw_text) 
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, [(doc_id, it["code"], it["seq"], it["label"], it["value_text"], it["value_num"], it["raw_text"]) for it in items])
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """, [(doc_id, it["code"], it["seq"], it["label"], it["value_text"], it["value_num"], it["raw_text"]) for it in items])
                 
                 con.commit()
                 print(f"  [УСПЕХ] Загружено: № {meta['number']} от {meta['date']}, пунктов: {len(items)}")
                 
             except Exception as exc:
+                con.rollback()
                 print(f"  [ОШИБКА] {exc}")
 
 def delete_records(con, object_id=None, doc_id=None, all_records=False):
     if all_records:
-        n_obj = con.execute("SELECT COUNT(*) FROM objects").fetchone()[0]
-        n_doc = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-        n_items = con.execute("SELECT COUNT(*) FROM declaration_items").fetchone()[0]
+        n_obj = con.execute("SELECT COUNT(*) AS count FROM objects").fetchone()["count"]
+        n_doc = con.execute("SELECT COUNT(*) AS count FROM documents").fetchone()["count"]
+        n_items = con.execute(
+            "SELECT COUNT(*) AS count FROM declaration_items"
+        ).fetchone()["count"]
         print("Будет удалено ВСЁ:")
         print(f"  объектов:   {n_obj}")
         print(f"  документов: {n_doc}")
@@ -372,35 +320,38 @@ def delete_records(con, object_id=None, doc_id=None, all_records=False):
         row = con.execute("""
             SELECT d.id, d.decl_number, d.doc_date, o.name
             FROM documents d JOIN objects o ON o.id = d.object_id
-            WHERE d.id = ?
+            WHERE d.id = %s
         """, (doc_id,)).fetchone()
         if not row:
             print(f"Документ с id={doc_id} не найден.")
             return
         n_items = con.execute(
-            "SELECT COUNT(*) FROM declaration_items WHERE document_id=?", (doc_id,)
-        ).fetchone()[0]
+            "SELECT COUNT(*) AS count FROM declaration_items WHERE document_id=%s",
+            (doc_id,),
+        ).fetchone()["count"]
         print(f"Документ id={doc_id}: № {row['decl_number']} от {row['doc_date']} ({row['name']})")
         print(f"  значений: {n_items}")
         if input("Удалить? (напиши yes): ").strip().lower() != "yes":
             print("Отменено.")
             return
-        con.execute("DELETE FROM declaration_items WHERE document_id=?", (doc_id,))
-        con.execute("DELETE FROM documents WHERE id=?", (doc_id,))
+        con.execute("DELETE FROM declaration_items WHERE document_id=%s", (doc_id,))
+        con.execute("DELETE FROM documents WHERE id=%s", (doc_id,))
         con.commit()
         print("Удалено.")
         return
 
     if object_id:
-        row = con.execute("SELECT id, name FROM objects WHERE id = ?", (object_id,)).fetchone()
+        row = con.execute("SELECT id, name FROM objects WHERE id = %s", (object_id,)).fetchone()
         if not row:
             print(f"Объект с id={object_id} не найден. Доступные объекты смотри командой: python crawler.py list")
             return
-        n_doc = con.execute("SELECT COUNT(*) FROM documents WHERE object_id=?", (object_id,)).fetchone()[0]
+        n_doc = con.execute(
+            "SELECT COUNT(*) AS count FROM documents WHERE object_id=%s", (object_id,)
+        ).fetchone()["count"]
         n_items = con.execute("""
-            SELECT COUNT(*) FROM declaration_items
-            WHERE document_id IN (SELECT id FROM documents WHERE object_id=?)
-        """, (object_id,)).fetchone()[0]
+            SELECT COUNT(*) AS count FROM declaration_items
+            WHERE document_id IN (SELECT id FROM documents WHERE object_id=%s)
+        """, (object_id,)).fetchone()["count"]
         print(f"Объект {object_id}: {row['name']}")
         print(f"  документов: {n_doc}")
         print(f"  значений:   {n_items}")
@@ -409,10 +360,10 @@ def delete_records(con, object_id=None, doc_id=None, all_records=False):
             return
         con.execute("""
             DELETE FROM declaration_items
-            WHERE document_id IN (SELECT id FROM documents WHERE object_id=?)
+            WHERE document_id IN (SELECT id FROM documents WHERE object_id=%s)
         """, (object_id,))
-        con.execute("DELETE FROM documents WHERE object_id=?", (object_id,))
-        con.execute("DELETE FROM objects WHERE id=?", (object_id,))
+        con.execute("DELETE FROM documents WHERE object_id=%s", (object_id,))
+        con.execute("DELETE FROM objects WHERE id=%s", (object_id,))
         con.commit()
         print(f"Объект {object_id} удалён.")
         return            
@@ -422,7 +373,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("init", help="Создать пустую базу данных")
     sub.add_parser("stats", help="Показать статистику базы")
     sub.add_parser("list", help="Список объектов (ЖК) в базе с их id")
 
@@ -437,16 +387,20 @@ if __name__ == "__main__":
 
     a = ap.parse_args()
 
-    if a.cmd == "init":
-        init_db()
-        print(f"База данных создана: {DB_PATH}")
-
-    elif a.cmd == "stats":
+    if a.cmd == "stats":
         with connect() as con:
-            n_obj = con.execute("SELECT COUNT(*) FROM objects").fetchone()[0]
-            n_doc = con.execute("SELECT COUNT(*) FROM documents WHERE status='parsed'").fetchone()[0]
-            n_items = con.execute("SELECT COUNT(*) FROM declaration_items").fetchone()[0]
-            last_date = con.execute("SELECT MAX(doc_date) FROM documents").fetchone()[0]
+            n_obj = con.execute(
+                "SELECT COUNT(*) AS count FROM objects"
+            ).fetchone()["count"]
+            n_doc = con.execute(
+                "SELECT COUNT(*) AS count FROM documents WHERE status='parsed'"
+            ).fetchone()["count"]
+            n_items = con.execute(
+                "SELECT COUNT(*) AS count FROM declaration_items"
+            ).fetchone()["count"]
+            last_date = con.execute(
+                "SELECT MAX(doc_date) AS last_date FROM documents"
+            ).fetchone()["last_date"]
             print("\n=== СТАТИСТИКА ===")
             print(f"Объектов (ЖК):        {n_obj}")
             print(f"Документов:           {n_doc}")

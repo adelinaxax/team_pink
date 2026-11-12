@@ -20,16 +20,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import sqlite3
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
 import httpx
+from db import connect
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "data" / "novostroyki.db"
 DEBUG_DIR = BASE_DIR / "data" / "overpass_debug"
 
 # Публичные зеркала Overpass. Пробуем по очереди, пока не ответит хоть одно.
@@ -65,33 +64,6 @@ PRIORITY_WEIGHT = 200.0
 
 def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
-
-
-def connect() -> sqlite3.Connection:
-    if not DB_PATH.exists():
-        sys.exit(f"База не найдена: {DB_PATH}")
-    con = sqlite3.connect(DB_PATH, timeout=30)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    try:
-        _migrate(con)
-    except sqlite3.OperationalError as exc:
-        sys.exit(f"{exc}\nСначала: python geo.py scan и python geo_nspd.py run")
-    return con
-
-
-def _migrate(con: sqlite3.Connection) -> None:
-    have = {r["name"] for r in con.execute("PRAGMA table_info(object_plots)")}
-    required = {"object_id", "cadastral", "status", "lat", "lon"}
-    missing = required - have
-    if missing:
-        raise sqlite3.OperationalError(
-            f"в object_plots нет колонок: {sorted(missing)}")
-    if "osm_name" not in have:
-        con.execute("ALTER TABLE object_plots ADD COLUMN osm_name TEXT")
-    if "osm_type" not in have:
-        con.execute("ALTER TABLE object_plots ADD COLUMN osm_type TEXT")
-    con.commit()
 
 
 # ------------------------------ расстояние ---------------------------------
@@ -229,15 +201,16 @@ def cmd_run(force: bool, object_id: str | None,
             radius: float, delay: float, verbose: bool, debug: bool) -> None:
     con = connect()
 
-    sql = ("SELECT object_id, cadastral, lat, lon FROM object_plots "
-           "WHERE status='ok' AND lat IS NOT NULL AND lon IS NOT NULL")
+    sql = ("SELECT p.object_id, p.cadastral, p.lat, p.lon FROM object_plots p "
+           "JOIN objects o ON o.id = p.object_id "
+           "WHERE p.status='ok' AND p.lat IS NOT NULL AND p.lon IS NOT NULL")
     params: list = []
     if not force:
-        sql += " AND osm_name IS NULL"
+        sql += " AND p.osm_name IS NULL"
     if object_id:
-        sql += " AND object_id = ?"
+        sql += " AND p.object_id = %s"
         params.append(object_id)
-    sql += " ORDER BY object_id, cadastral"
+    sql += " ORDER BY p.object_id, p.cadastral"
 
     todo = con.execute(sql, params).fetchall()
     if not todo:
@@ -267,8 +240,8 @@ def cmd_run(force: bool, object_id: str | None,
 
         if best:
             con.execute(
-                "UPDATE object_plots SET osm_name=?, osm_type=? "
-                "WHERE object_id=? AND cadastral=?",
+                "UPDATE object_plots SET osm_name=%s, osm_type=%s "
+                "WHERE object_id=%s AND cadastral=%s",
                 (best["name"], best["kind"], r["object_id"], r["cadastral"]))
             con.commit()
             print(f"[{n}/{len(todo)}] {r['cadastral']} (объект {r['object_id']}): "

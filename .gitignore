@@ -160,6 +160,11 @@ env.bak/
 venv.bak/
 backend/newbuild_parser/data/novostroyki.db
 
+# Local exports and browser workflow state
+data/db_objects_cache.json
+site_scripts/.state/
+site_scripts/object_pages/
+
 # Spyder project settings
 .spyderproject
 .spyproject
