@@ -19,7 +19,12 @@
           <form id="place-search" class="place-search" role="search">
             <label class="visually-hidden" for="place-query">Адрес или координаты</label>
             <input id="place-query" type="search" placeholder="Адрес или 55.79, 49.12" autocomplete="off" />
-            <button type="submit" aria-label="Найти место" title="Найти место">↵</button>
+            <button type="submit" aria-label="Найти место" title="Найти место">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                <circle cx="10.8" cy="10.8" r="6.8" />
+                <path d="m16 16 4.2 4.2" />
+              </svg>
+            </button>
           </form>
           <p id="search-status" class="search-status" role="status" aria-live="polite" hidden></p>
           <div id="results-summary" class="results-summary" hidden>
@@ -45,9 +50,9 @@
           <div id="basemap-menu" class="basemap-menu" hidden>
             <label class="visually-hidden" for="basemap-select">Стиль карты</label>
             <select id="basemap-select" aria-label="Стиль карты">
-              <option value="positron">Светлая схема</option>
-              <option value="bright">Цветная схема</option>
-              <option value="liberty">Детальная схема</option>
+              <option value="positron">Светлая</option>
+              <option value="bright">Цветная</option>
+              <option value="liberty">Детальная</option>
               <option value="satellite">Спутник</option>
             </select>
           </div>
@@ -76,6 +81,7 @@
     <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
     <script src="js/config.js"></script>
     <script src="js/api.js"></script>
+    <script src="js/object-media.js"></script>
     <script src="js/map.js"></script>
     <script src="js/panel.js"></script>
     <script src="js/search.js"></script>

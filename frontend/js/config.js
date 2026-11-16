@@ -7,13 +7,14 @@ window.APP_CONFIG = Object.freeze({
     // Approximate Kazan city bounds; MapLibre coordinates are [longitude, latitude].
     bounds: [[48.85, 55.55], [49.55, 56.02]],
     baseMaps: {
-      positron: { label: 'Светлая схема', style: 'https://tiles.openfreemap.org/styles/positron' },
-      bright: { label: 'Цветная схема', style: 'https://tiles.openfreemap.org/styles/bright' },
-      liberty: { label: 'Детальная схема', style: 'https://tiles.openfreemap.org/styles/liberty' },
+      positron: { label: 'Светлая', style: 'https://tiles.openfreemap.org/styles/positron' },
+      bright: { label: 'Цветная', style: 'https://tiles.openfreemap.org/styles/bright' },
+      liberty: { label: 'Детальная', style: 'https://tiles.openfreemap.org/styles/liberty' },
       satellite: {
         label: 'Спутник',
         style: {
           version: 8,
+          glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
           sources: {
             imagery: {
               type: 'raster',

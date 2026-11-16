@@ -12,6 +12,8 @@
   let radius = Number(slider.value);
   let requestId = 0;
   let renderTimer;
+  let selectedObjectId = null;
+  let highlightedObjectId = null;
 
   function formatRadius(value) {
     return value >= 1000 ? `${(value / 1000).toLocaleString('ru-RU')} км` : `${value} м`;
@@ -89,25 +91,13 @@
       });
   }
 
-  function displayPrice(value) {
-    if (value === null || value === undefined || value === '') return '—';
-    if (typeof value === 'number') {
-      return `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(value)} ₽/м²`;
-    }
-    return String(value);
-  }
-
-  function displaySalesPace(value) {
-    if (value === null || value === undefined || value === '') return '—';
-    return String(value);
-  }
-
   function createObjectCard(object) {
     const item = document.createElement('li');
     item.className = 'object-card';
     item.dataset.objectId = String(object.id);
     item.tabIndex = 0;
-    item.setAttribute('aria-label', `${object.number}. ${object.name}, ${formatDistance(object.distance_m)}`);
+    const nameText = object.name || `Объект №${object.id}`;
+    item.setAttribute('aria-label', `${object.number}. ${nameText}, ID ${object.id}, ${formatDistance(object.distance_m)}`);
 
     const cardHeading = document.createElement('div');
     cardHeading.className = 'object-card-heading';
@@ -115,36 +105,43 @@
     number.className = 'object-number';
     number.textContent = String(object.number);
     const name = document.createElement('h3');
-    name.textContent = object.name;
+    name.textContent = `${nameText} (ID: ${object.id})`;
     cardHeading.append(number, name);
 
     const address = document.createElement('p');
     address.className = 'object-address';
-    address.textContent = object.address;
+    address.textContent = object.address || 'Адрес не указан';
 
     const distance = document.createElement('p');
     distance.className = 'object-distance';
     distance.textContent = formatDistance(object.distance_m);
 
+    const metrics = [];
+    if (object.site_status) metrics.push(createMetric('Статус', object.site_status));
+    if (object.ready_date) metrics.push(createMetric('Дата ввода / план', object.ready_date));
     const details = document.createElement('div');
     details.className = 'object-details';
-    details.append(
-      createMetric('Цена за м²', displayPrice(object.price)),
-      createMetric('Темп продаж', displaySalesPace(object.sales_pace))
-    );
-    const demoLabel = document.createElement('span');
-    demoLabel.className = 'demo-label';
-    demoLabel.textContent = 'демо-данные';
+    details.append(...metrics);
 
-    item.append(cardHeading, address, distance, details, demoLabel);
+    item.append(
+      window.ObjectMedia.create(object.image_url, nameText, 'object-card-media'),
+      cardHeading,
+      address,
+      distance
+    );
+    if (metrics.length) item.append(details);
     item.addEventListener('mouseenter', () => highlight(object.id));
     item.addEventListener('mouseleave', () => highlight(null));
     item.addEventListener('focus', () => highlight(object.id));
     item.addEventListener('blur', () => highlight(null));
-    item.addEventListener('click', () => window.kazanMap?.openObject(object.id));
+    item.addEventListener('click', () => {
+      selectObject(object.id);
+      window.kazanMap?.openObject(object.id);
+    });
     item.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
+        selectObject(object.id);
         window.kazanMap?.openObject(object.id);
       }
     });
@@ -168,15 +165,31 @@
   }
 
   function highlight(id) {
-    const key = id == null ? null : String(id);
+    highlightedObjectId = id == null ? null : String(id);
+    updateHighlights();
+  }
+
+  function selectObject(id, shouldScroll = false) {
+    selectedObjectId = id == null ? null : String(id);
+    updateHighlights();
+    if (shouldScroll && selectedObjectId) {
+      [...list.querySelectorAll('.object-card')]
+        .find((item) => item.dataset.objectId === selectedObjectId)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function updateHighlights() {
     list.querySelectorAll('.object-card').forEach((item) => {
-      item.classList.toggle('is-highlighted', item.dataset.objectId === key);
+      item.classList.toggle('is-highlighted', item.dataset.objectId === highlightedObjectId);
+      item.classList.toggle('is-selected', item.dataset.objectId === selectedObjectId);
     });
-    window.kazanMap?.highlightObject(id);
+    window.kazanMap?.highlightObject(highlightedObjectId);
   }
 
   window.addEventListener('analysispointchange', (event) => {
     point = event.detail;
+    selectObject(null);
     render();
   });
   window.addEventListener('analysisradiuschange', (event) => {
@@ -186,9 +199,13 @@
   });
   window.addEventListener('analysispointreset', () => {
     point = null;
+    selectObject(null);
     render();
   });
   window.addEventListener('objectmarkerfocus', (event) => highlight(event.detail.id));
+  window.addEventListener('objectmarkerselect', (event) => {
+    selectObject(event.detail.id, event.detail.id != null);
+  });
 
   slider.addEventListener('input', emitRadius);
   presets.forEach((button) => button.addEventListener('click', () => {
