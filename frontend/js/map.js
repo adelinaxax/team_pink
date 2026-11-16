@@ -199,6 +199,8 @@
     const details = [];
     if (object.site_status) details.push(['Статус', object.site_status]);
     if (object.ready_date) details.push(['Дата ввода / план', object.ready_date]);
+    if (object.price) details.push(['Цена за м²', `~${object.price.toLocaleString('ru-RU')} ₽`]);
+    if (object.sales_pace) details.push(['Темп продаж', `${object.sales_pace} ДДУ/мес.`]);
 
     details.forEach(([label, value]) => {
       const detail = document.createElement('span');

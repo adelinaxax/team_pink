@@ -119,6 +119,10 @@
     const metrics = [];
     if (object.site_status) metrics.push(createMetric('Статус', object.site_status));
     if (object.ready_date) metrics.push(createMetric('Дата ввода / план', object.ready_date));
+
+    if (object.price) metrics.push(createMetric('Цена за м²', `~${object.price.toLocaleString('ru-RU')} ₽`));
+    if (object.sales_pace) metrics.push(createMetric('Темп продаж', `${object.sales_pace} ДДУ/мес.`));
+    
     const details = document.createElement('div');
     details.className = 'object-details';
     details.append(...metrics);

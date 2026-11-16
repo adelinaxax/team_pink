@@ -1,9 +1,7 @@
-# backend/parser/extractor.py
 import re
 from datetime import datetime
 from typing import NamedTuple
 import pymupdf as fitz
-import pdfplumber
 
 # =====================================================================
 # 1. ИЗВЛЕЧЕНИЕ МЕТАДАННЫХ (Даты и Адреса)
@@ -27,22 +25,33 @@ def parse_date(value) -> str | None:
 def _find_decl_date(text: str) -> str | None:
     m = re.search(r"№\s*[^\s]+\s+(?:от|на|по\s+состоянию\s+на)\s+(\d{1,2}\.\d{1,2}\.\d{4})", text, re.I)
     if m: return m.group(1)
+    
     m = re.search(r"Дат[аы][\s\S]{0,40}?(?:подачи|декларации)[\s\S]{0,40}?(\d{1,2}\.\d{1,2}\.\d{4})", text, re.I)
     if m: return m.group(1)
+    
     m = re.search(r"деклараци[\s\S]{0,80}?(\d{1,2}\.\d{1,2}\.\d{4})", text, re.I)
     if m: return m.group(1)
+    
+    m_ecp = re.search(r"действителен:\s*с\s*(\d{1,2}\.\d{1,2}\.\d{4})", text, re.I)
+    if m_ecp: return m_ecp.group(1)
+
     m_num = re.search(r"№\s*[0-9][\w\-/]+", text)
     if m_num:
         around = text[m_num.start(): m_num.start() + 200]
         m_date = re.search(r"(\d{1,2}\.\d{1,2}\.\d{4})", around)
         if m_date: return m_date.group(1)
+        
     return None
 
 def extract_meta(pdf_path: str) -> dict:
     meta = {"number": None, "date": None, "address": None}
     with fitz.open(pdf_path) as doc:
-        text = doc[0].get_text("text")
-        text_clean = _strip_first_placement(text.replace("\u00ad", ""))
+        # Читаем первую и ПОСЛЕДНЮЮ страницу (там ЭЦП!)
+        text_first = doc[0].get_text("text")
+        text_last = doc[-1].get_text("text") if len(doc) > 1 else ""
+        text_full = text_first + "\n" + text_last
+        
+        text_clean = _strip_first_placement(text_full.replace("\u00ad", ""))
 
         m_num = re.search(r"№\s*([^\s]+)", text_clean)
         if m_num: meta["number"] = m_num.group(1)
@@ -52,14 +61,20 @@ def extract_meta(pdf_path: str) -> dict:
             parsed = parse_date(raw_date)
             if parsed: meta["date"] = datetime.strptime(parsed, "%Y-%m-%d").date()
 
+        # Абсолютный фоллбэк: дата создания самого PDF файла
+        if not meta["date"]:
+            c_date = doc.metadata.get("creationDate")
+            if c_date and c_date.startswith("D:"):
+                try: meta["date"] = datetime.strptime(c_date[2:10], "%Y%m%d").date()
+                except ValueError: pass
+
         m_addr = re.search(r"по адресу:\s*(.+?)(?:\s+Дата первичного|(?=\n))", text_clean, re.I)
         if m_addr:
             meta["address"] = m_addr.group(1).strip()[:500]
     return meta
 
-
 # =====================================================================
-# 2. КООРДИНАТНЫЙ ПАРСЕР (Только для финансов - Раздел 19.7)
+# 2. КООРДИНАТНЫЙ ПАРСЕР
 # =====================================================================
 CODE_WORD = re.compile(r"^[1-9]\d?(?:\.\d{1,2}){1,6}$")
 VALUE_RE = re.compile(r"^(-?\d[\d ]*(?:[.,]\d+)?)\s*(?:кв\.?\s?м\.?|м2|м²|руб(?:\.|лей|ля)?|шт\.?|%)?$", re.I)
@@ -148,7 +163,7 @@ class Parser:
                         break
             lo = (y_prev + c.y) / 2 if y_prev is not None else c.y - 45
             hi = value_y if value_y is not None else c.y + 6.0
-            label_rows = [clean(" ".join(w.text for w in ws if w.x0 >= col_x)) for y, ws in rows if lo <= y < hi]
+            label_rows = [clean(" ".join(w.text for w in ws if w.x0 >= col_x)) for y, rows_w in rows if lo <= y < hi]
             label = " ".join(t for t in label_rows if t and to_num(t) is None)[:300]
             self.counters[c.text] = self.counters.get(c.text, 0) + 1
             item = {"code": c.text, "seq": self.counters[c.text], "label": label,
@@ -157,7 +172,6 @@ class Parser:
             self.items.append(item)
             if value_text is None and y_next is None and len(band) <= 12:
                 self.pending = (item, col_x)
-
 
 # =====================================================================
 # 3. ОСНОВНАЯ ФУНКЦИЯ (Сборка 15.2 и 19.7)
@@ -170,12 +184,56 @@ def extract_tables(pdf_path: str) -> dict:
         "park_ddu": 0, "park_area": 0.0, "park_price": 0.0,
     }
     has_19_7 = False
+    in_15_2 = False
     
-    # --- ЭТАП 1: Парсинг финансов (Координатный движок) ---
     p = Parser()
     with fitz.open(pdf_path) as doc:
         for page in doc:
             words = [W(t, x0, x1, (y0 + y1) / 2) for x0, y0, x1, y1, t, *_ in page.get_text("words")]
+            
+            # --- ЭТАП 1: Парсинг 15.2 (Математический профиль) ---
+            row_groups = []
+            for w in sorted(words, key=lambda w: (w.y, w.x0)):
+                if row_groups and abs(row_groups[-1][0].y - w.y) <= 8.0:
+                    row_groups[-1].append(w)
+                else:
+                    row_groups.append([w])
+                    
+            for ws in row_groups:
+                line = " ".join(w.text for w in sorted(ws, key=lambda w: w.x0))
+                
+                # Четко отсекаем коммерцию и кладовки (15.3), чтобы они не парсились как квартиры
+                if re.search(r"15\.2\.?\s*[ОO]", line, re.IGNORECASE):
+                    in_15_2 = True
+                elif re.search(r"(?:15\.3|16)\.?\s*[ОO]", line, re.IGNORECASE):
+                    in_15_2 = False
+                    
+                if in_15_2:
+                    parts = line.split()
+                    # Защита от мусора и шапок таблиц: валидная строка лота начинается с цифры
+                    if parts and parts[0].isdigit():
+                        nums_str = re.findall(r"\d+(?:[\.,]\d+)?", line)
+                        if not nums_str:
+                            continue
+                            
+                        nums = [float(n.replace(',', '.')) for n in nums_str]
+                        
+                        if len(nums) >= 2:
+                            # Стратегия А: Современный формат (Площадь, Комнаты, Жилая, Высота)
+                            if len(nums) >= 4:
+                                area_m, rooms_m, living_m, height_m = nums[-4], nums[-3], nums[-2], nums[-1]
+                                # Проверяем логику: комнаты целые, общая площадь больше жилой, высота адекватная
+                                if rooms_m.is_integer() and 1 <= rooms_m <= 10 and area_m >= living_m and 2.0 <= height_m <= 6.0:
+                                    lots.append({"room_count": int(rooms_m), "area": area_m})
+                                    continue 
+                            
+                            # Стратегия Б: Старый формат (Площадь, Комнаты)
+                            area_o, rooms_o = nums[-2], nums[-1]
+                            if rooms_o.is_integer() and 1 <= rooms_o <= 10 and area_o > 10.0:
+                                if area_o > rooms_o: # Защита от парсинга номеров этажей
+                                    lots.append({"room_count": int(rooms_o), "area": area_o})
+                                    
+            # --- ЭТАП 2: Парсинг финансов 19.7 ---
             p.add_page(words, page.rect.width or 1.0)
             
     for item in p.items:
@@ -184,7 +242,6 @@ def extract_tables(pdf_path: str) -> dict:
         
         if code.startswith("19.7"):
             has_19_7 = True
-            # Используем startswith для захвата 19.7.1.1.1.1 и подобных кодов
             if code.startswith("19.7.1.1.1"): sales["res_ddu"] += int(val)
             elif code.startswith("19.7.1.1.2"): sales["com_ddu"] += int(val)
             elif code.startswith("19.7.1.1.3"): sales["park_ddu"] += int(val)
@@ -194,48 +251,5 @@ def extract_tables(pdf_path: str) -> dict:
             elif code.startswith("19.7.3.1.1"): sales["res_price"] += val
             elif code.startswith("19.7.3.1.2"): sales["com_price"] += val
             elif code.startswith("19.7.3.1.3"): sales["park_price"] += val
-
-    # --- ЭТАП 2: Парсинг квартирографии (pdfplumber со стратегией текста) ---
-    in_15_2 = False
-    area_idx, room_idx = None, None
-    
-    with pdfplumber.open(pdf_path) as pdf:
-        for page in pdf.pages:
-            text = page.extract_text() or ""
-            
-            # Детектор начала 15.2 и конца (15.3 или 16)
-            if re.search(r"15\.2\.?\s*[ОO]", text, re.IGNORECASE): in_15_2 = True
-            if re.search(r"(?:15\.3|16)\.?\s*[ОO]", text, re.IGNORECASE): in_15_2 = False
-            
-            if not in_15_2:
-                continue
-                
-            # Парсим "невидимые" таблицы с помощью выравнивания текста
-            tables = page.extract_tables({
-                "vertical_strategy": "text", 
-                "horizontal_strategy": "text"
-            })
-            
-            for table in tables:
-                if not table: continue
-                
-                header = [str(c).lower().replace('\n', ' ') for c in table[0] if c]
-                if any("площадь" in h for h in header):
-                    try:
-                        area_idx = next(i for i, h in enumerate(header) if "общая" in h and "площадь" in h)
-                        room_idx = next(i for i, h in enumerate(header) if "комнат" in h)
-                    except StopIteration:
-                        area_idx, room_idx = 4, 5
-                    table = table[1:]
-                    
-                for row in table:
-                    if area_idx is not None and len(row) > max(area_idx, room_idx) and str(row[0]).strip().isdigit():
-                        try:
-                            area = float(re.sub(r'[^\d.,]', '', str(row[area_idx]).replace(',', '.')))
-                            rooms = int(re.sub(r'[^\d]', '', str(row[room_idx])))
-                            if area > 0: 
-                                lots.append({"room_count": rooms, "area": area})
-                        except ValueError:
-                            continue
 
     return {"lots": lots, "sales": sales if has_19_7 else None, "has_sales_data": has_19_7}
