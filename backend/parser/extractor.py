@@ -46,7 +46,6 @@ def _find_decl_date(text: str) -> str | None:
 def extract_meta(pdf_path: str) -> dict:
     meta = {"number": None, "date": None, "address": None}
     with fitz.open(pdf_path) as doc:
-        # Читаем первую и ПОСЛЕДНЮЮ страницу (там ЭЦП!)
         text_first = doc[0].get_text("text")
         text_last = doc[-1].get_text("text") if len(doc) > 1 else ""
         text_full = text_first + "\n" + text_last
@@ -61,7 +60,6 @@ def extract_meta(pdf_path: str) -> dict:
             parsed = parse_date(raw_date)
             if parsed: meta["date"] = datetime.strptime(parsed, "%Y-%m-%d").date()
 
-        # Абсолютный фоллбэк: дата создания самого PDF файла
         if not meta["date"]:
             c_date = doc.metadata.get("creationDate")
             if c_date and c_date.startswith("D:"):
@@ -163,7 +161,8 @@ class Parser:
                         break
             lo = (y_prev + c.y) / 2 if y_prev is not None else c.y - 45
             hi = value_y if value_y is not None else c.y + 6.0
-            label_rows = [clean(" ".join(w.text for w in ws if w.x0 >= col_x)) for y, rows_w in rows if lo <= y < hi]
+            # ВОТ ЗДЕСЬ ИСПРАВЛЕНА ОПЕЧАТКА!
+            label_rows = [clean(" ".join(w.text for w in ws if w.x0 >= col_x)) for y, ws in rows if lo <= y < hi]
             label = " ".join(t for t in label_rows if t and to_num(t) is None)[:300]
             self.counters[c.text] = self.counters.get(c.text, 0) + 1
             item = {"code": c.text, "seq": self.counters[c.text], "label": label,
@@ -191,7 +190,6 @@ def extract_tables(pdf_path: str) -> dict:
         for page in doc:
             words = [W(t, x0, x1, (y0 + y1) / 2) for x0, y0, x1, y1, t, *_ in page.get_text("words")]
             
-            # --- ЭТАП 1: Парсинг 15.2 (Математический профиль) ---
             row_groups = []
             for w in sorted(words, key=lambda w: (w.y, w.x0)):
                 if row_groups and abs(row_groups[-1][0].y - w.y) <= 8.0:
@@ -202,7 +200,6 @@ def extract_tables(pdf_path: str) -> dict:
             for ws in row_groups:
                 line = " ".join(w.text for w in sorted(ws, key=lambda w: w.x0))
                 
-                # Четко отсекаем коммерцию и кладовки (15.3), чтобы они не парсились как квартиры
                 if re.search(r"15\.2\.?\s*[ОO]", line, re.IGNORECASE):
                     in_15_2 = True
                 elif re.search(r"(?:15\.3|16)\.?\s*[ОO]", line, re.IGNORECASE):
@@ -210,7 +207,6 @@ def extract_tables(pdf_path: str) -> dict:
                     
                 if in_15_2:
                     parts = line.split()
-                    # Защита от мусора и шапок таблиц: валидная строка лота начинается с цифры
                     if parts and parts[0].isdigit():
                         nums_str = re.findall(r"\d+(?:[\.,]\d+)?", line)
                         if not nums_str:
@@ -219,21 +215,17 @@ def extract_tables(pdf_path: str) -> dict:
                         nums = [float(n.replace(',', '.')) for n in nums_str]
                         
                         if len(nums) >= 2:
-                            # Стратегия А: Современный формат (Площадь, Комнаты, Жилая, Высота)
                             if len(nums) >= 4:
                                 area_m, rooms_m, living_m, height_m = nums[-4], nums[-3], nums[-2], nums[-1]
-                                # Проверяем логику: комнаты целые, общая площадь больше жилой, высота адекватная
                                 if rooms_m.is_integer() and 1 <= rooms_m <= 10 and area_m >= living_m and 2.0 <= height_m <= 6.0:
                                     lots.append({"room_count": int(rooms_m), "area": area_m})
                                     continue 
                             
-                            # Стратегия Б: Старый формат (Площадь, Комнаты)
                             area_o, rooms_o = nums[-2], nums[-1]
                             if rooms_o.is_integer() and 1 <= rooms_o <= 10 and area_o > 10.0:
-                                if area_o > rooms_o: # Защита от парсинга номеров этажей
+                                if area_o > rooms_o: 
                                     lots.append({"room_count": int(rooms_o), "area": area_o})
                                     
-            # --- ЭТАП 2: Парсинг финансов 19.7 ---
             p.add_page(words, page.rect.width or 1.0)
             
     for item in p.items:
