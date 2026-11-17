@@ -21,7 +21,6 @@ async def run_seeder():
     session_factory = _get_session_factory()
     async with session_factory() as session:
         for item in objects_data:
-            # Парсим дату
             ready_date = None
             if item.get("ready_date"):
                 try:
@@ -31,6 +30,18 @@ async def run_seeder():
                     
             name = normalize_object_name(item.get("name"))
             
+            # Ищем ссылку на картинку в различных форматах Дом.РФ
+            photo_url = item.get("image_url")
+            if not photo_url:
+                photo_data = item.get("objRenderPhotoSize") or item.get("photoRenderDTO")
+                if isinstance(photo_data, list) and photo_data:
+                    photo_url = photo_data[0].get("objRenderPhotoUrl")
+                elif isinstance(photo_data, dict):
+                    photo_url = photo_data.get("objRenderPhotoUrl")
+            
+            if photo_url and photo_url.startswith("/"):
+                photo_url = f"https://xn--80az8a.xn--d1aqf.xn--p1ai{photo_url}"
+            
             obj = Object(
                 id=int(item["id"]),
                 name=name,
@@ -39,16 +50,16 @@ async def run_seeder():
                 lat=item.get("lat"),
                 lon=item.get("lng"),
                 site_status=item.get("site_status"),
-                ready_date=ready_date
+                ready_date=ready_date,
+                miniature_url=photo_url
             )
-            # merge обновит запись, если объект с таким id уже есть, или создаст новую
             await session.merge(obj)
             
         await session.commit()
         print(f"Успешно загружено {len(objects_data)} объектов в таблицу objects.")
 
 if __name__ == "__main__":
-    asyncio.run(
-        run_seeder(),
-        loop_factory=asyncio.SelectorEventLoop
-    )
+    import sys
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(run_seeder())

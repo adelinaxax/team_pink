@@ -2409,13 +2409,7 @@
     "lat": 55.7385,
     "lng": 49.1508,
     "site_status": "Сданные",
-    "ready_date": "2023-06-16",
-    "image_url": "https://xn--80az8a.xn--d1aqf.xn--p1ai/api/ext/file/6C6B7A3A2D67D5994CB841BE876392BE919582D2?type=png",
-    "image_error": "RuntimeError: HTTP 403 при запросе compare",
-    "osm_address": "улица Ярдем, 25, Калининский",
-    "osm_address_checked": true,
-    "osm_address_checked_at": "2026-11-16T11:13:40+00:00",
-    "osm_address_source": "OpenStreetMap Nominatim"
+    "ready_date": "2023-06-16"
   },
   {
     "id": 42156,

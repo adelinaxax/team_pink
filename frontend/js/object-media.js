@@ -2,15 +2,20 @@
   const allowedImagePath = /^\/api\/objects\/\d+\/image$/;
 
   function create(imageUrl, altText, modifierClass) {
+    if (!imageUrl) {
+      const emptyMedia = document.createElement('div');
+      emptyMedia.style.display = 'none';
+      return emptyMedia;
+    }
+
     const media = document.createElement('div');
     media.className = `object-media ${modifierClass}`;
 
     const placeholder = document.createElement('span');
     placeholder.className = 'object-media-placeholder';
-    placeholder.textContent = imageUrl ? 'Фото пока не загрузилось' : 'Фото пока нет';
+    placeholder.textContent = 'Фото пока не загрузилось';
     media.append(placeholder);
 
-    if (!imageUrl) return media;
     if (typeof imageUrl !== 'string' || !allowedImagePath.test(imageUrl)) {
       console.warn('Пропущена недоверенная ссылка на фото объекта.');
       placeholder.textContent = 'Фото недоступно';
