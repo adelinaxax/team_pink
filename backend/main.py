@@ -18,6 +18,7 @@ from sqlalchemy import text, select
 
 from backend.database import get_session
 from backend.models import Object
+from backend.object_price_stats import router as price_stats_router
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
@@ -104,6 +105,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(price_stats_router)
 
 @app.get("/api/objects")
 async def get_objects(
