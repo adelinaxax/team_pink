@@ -205,7 +205,7 @@ async def get_objects(
             "address": r.address,
             "lat": float(r.lat) if r.lat else None,
             "lng": float(r.lon) if r.lon else None,
-            "site_status": "Сдан" if r.site_status == "Сданные" else r.site_status,
+            "site_status": {"Сданные": "Сдан", "Строящиеся": "Строится"}.get(r.site_status, r.site_status),
             "ready_date": str(r.ready_date) if r.ready_date else None,
             "image_url": f"/api/objects/{r.id}/image" if r.miniature_url else None,
             "distance_m": int(r.distance_m) if r.distance_m is not None else None,
