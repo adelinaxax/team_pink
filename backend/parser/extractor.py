@@ -1,3 +1,4 @@
+import math
 import re
 from datetime import datetime
 from typing import NamedTuple
@@ -77,6 +78,12 @@ def extract_meta(pdf_path: str) -> dict:
 CODE_WORD = re.compile(r"^[1-9]\d?(?:\.\d{1,2}){1,6}$")
 VALUE_RE = re.compile(r"^(-?\d[\d ]*(?:[.,]\d+)?)\s*(?:кв\.?\s?м\.?|м2|м²|руб(?:\.|лей|ля)?|шт\.?|%)?$", re.I)
 TARGET_PREFIXES = ("19.7",)
+STOP_PHRASES = (
+    "о фактах внесения",
+    "сведения об электронной подписи",
+)
+SECTION_20_PLUS_RE = re.compile(r"^1?2[0-6]\s+[А-ЯЁ]")
+MAX_VALUE = 1e14
 
 class W(NamedTuple):
     text: str; x0: float; x1: float; y: float
@@ -87,7 +94,10 @@ def clean(s: str) -> str:
 
 def to_num(s: str) -> float | None:
     m = VALUE_RE.match(s.replace("\u00a0", " ").strip())
-    return float(m.group(1).replace(" ", "").replace(",", ".")) if m else None
+    if not m:
+        return None
+    val = float(m.group(1).replace(" ", "").replace(",", "."))
+    return val if math.isfinite(val) and abs(val) < MAX_VALUE else None
 
 def is_target(code: str) -> bool:
     parts = code.split(".")
@@ -122,28 +132,53 @@ class Parser:
         self.items = []
         self.counters = {}
         self.pending = None
+        self.stopped = False
 
     def add_page(self, words: list[W], width: float) -> None:
+        if self.stopped:
+            return
         words = split_glued([w for w in words if clean(w.text)])
-        if not words: return
+        if not words:
+            return
         min_x = min(w.x0 for w in words)
-        codes = sorted((w for w in words if CODE_WORD.match(w.text) and int(w.text.split(".")[0]) <= 25 and (w.x0 - min_x) / width <= self.max_dx), key=lambda w: (w.y, w.x0))
+        codes = sorted(
+            (w for w in words if CODE_WORD.match(w.text) and int(w.text.split(".")[0]) <= 25 and (w.x0 - min_x) / width <= self.max_dx),
+            key=lambda w: (w.y, w.x0),
+        )
         code_ids = {id(c) for c in codes}
         rows = group_rows([w for w in words if id(w) not in code_ids])
+
+        stop_y = None
+        for c in codes:
+            if c.text == "24.1.1":
+                stop_y = c.y - 3.0 if stop_y is None else min(stop_y, c.y - 3.0)
+        for y, ws in rows:
+            row_txt = clean(" ".join(w.text for w in ws)).lower()
+            if any(phrase in row_txt for phrase in STOP_PHRASES):
+                stop_y = y - 3.0 if stop_y is None else min(stop_y, y - 3.0)
+
+        if stop_y is not None:
+            codes = [c for c in codes if c.y < stop_y]
+            rows = [(y, ws) for y, ws in rows if y < stop_y]
 
         if self.pending:
             item, col_x = self.pending
             limit = codes[0].y - 3.0 if codes else float("inf")
             for y, ws in rows:
-                if y >= limit: break
+                if y >= limit:
+                    break
+                if SECTION_20_PLUS_RE.match(clean(" ".join(w.text for w in ws))):
+                    break
                 txt = clean(" ".join(w.text for w in ws if w.x0 >= col_x))
-                if to_num(txt) is not None:
-                    item["value_text"], item["value_num"] = txt, to_num(txt)
+                num = to_num(txt)
+                if num is not None:
+                    item["value_text"], item["value_num"] = txt, num
                     break
             self.pending = None
 
         for i, c in enumerate(codes):
-            if not is_target(c.text): continue
+            if not is_target(c.text):
+                continue
             col_x = c.x0 + 40.0
             y_prev = codes[i - 1].y if i else None
             y_next = codes[i + 1].y if i + 1 < len(codes) else None
@@ -161,16 +196,24 @@ class Parser:
                         break
             lo = (y_prev + c.y) / 2 if y_prev is not None else c.y - 45
             hi = value_y if value_y is not None else c.y + 6.0
-            # ВОТ ЗДЕСЬ ИСПРАВЛЕНА ОПЕЧАТКА!
             label_rows = [clean(" ".join(w.text for w in ws if w.x0 >= col_x)) for y, ws in rows if lo <= y < hi]
             label = " ".join(t for t in label_rows if t and to_num(t) is None)[:300]
             self.counters[c.text] = self.counters.get(c.text, 0) + 1
-            item = {"code": c.text, "seq": self.counters[c.text], "label": label,
-                    "value_text": value_text, "value_num": value_num,
-                    "raw_text": " | ".join(filter(None, label_rows + [value_text or ""]))[:2000]}
+            item = {
+                "code": c.text,
+                "seq": self.counters[c.text],
+                "label": label,
+                "value_text": value_text,
+                "value_num": value_num,
+                "raw_text": " | ".join(filter(None, label_rows + [value_text or ""]))[:2000],
+            }
             self.items.append(item)
             if value_text is None and y_next is None and len(band) <= 12:
                 self.pending = (item, col_x)
+
+        if stop_y is not None:
+            self.pending = None
+            self.stopped = True
 
 # =====================================================================
 # 3. ОСНОВНАЯ ФУНКЦИЯ (Сборка 15.2 и 19.7)
@@ -243,5 +286,8 @@ def extract_tables(pdf_path: str) -> dict:
             elif code.startswith("19.7.3.1.1"): sales["res_price"] += val
             elif code.startswith("19.7.3.1.2"): sales["com_price"] += val
             elif code.startswith("19.7.3.1.3"): sales["park_price"] += val
+
+    for k in ("res_area", "res_price", "com_area", "com_price", "park_area", "park_price"):
+        sales[k] = round(sales[k], 2)
 
     return {"lots": lots, "sales": sales if has_19_7 else None, "has_sales_data": has_19_7}
