@@ -105,6 +105,9 @@ body {
 .preset-button:focus-visible, .radius-slider:focus-visible { outline: 3px solid rgb(216 27 96 / 35%); outline-offset: 3px; }
 .results-section { display: flex; min-height: 0; flex: 1; flex-direction: column; margin: 0; }
 .results-heading { flex: 0 0 auto; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.price-filter { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; line-height: 1.25; cursor: pointer; }
+.price-filter input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.price-filter:focus-within { outline: 3px solid rgb(216 27 96 / 25%); outline-offset: 3px; border-radius: 3px; }
 .results-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0 2px; color: rgb(17 17 17 / 82%); font-size: 13px; line-height: 1.35; }
 #results-count { min-width: 0; color: var(--text); font-weight: 700; }
 .results-summary[hidden] { display: none; }
