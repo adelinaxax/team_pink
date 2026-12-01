@@ -195,9 +195,9 @@ body {
 .basemap-button:hover, .basemap-button[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-dark); }
 .basemap-button svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .basemap-button:focus-visible { outline: 3px solid rgb(216 27 96 / 45%); outline-offset: 2px; }
-.basemap-menu { position: absolute; top: 48px; right: 0; z-index: 5; width: 180px; padding: 8px; border: 1px solid rgb(17 17 17 / 25%); border-radius: 9px; background: #fff; box-shadow: none; }
+.basemap-menu { position: absolute; top: 48px; right: 0; z-index: 5; width: auto; padding: 6px; border: 1px solid rgb(17 17 17 / 25%); border-radius: 9px; background: #fff; box-shadow: none; }
 .basemap-menu[hidden] { display: none; }
-.basemap-menu select { width: 100%; height: 38px; padding: 0 10px; appearance: auto; border: 1px solid rgb(17 17 17 / 35%); border-radius: 8px; background: #fff; color: #111; font: inherit; font-size: 13px; }
+.basemap-menu select { width: auto; height: 36px; padding: 0 8px 0 10px; appearance: auto; border: 1px solid rgb(17 17 17 / 35%); border-radius: 8px; background: #fff; color: #111; font: inherit; font-size: 13px; }
 .basemap-menu select:focus-visible { outline: 3px solid rgb(216 27 96 / 45%); outline-offset: 2px; }
 .selected-point { display: grid; gap: 5px; padding-bottom: 13px; border-bottom: 1px solid var(--line); }
 .control-label { color: rgb(17 17 17 / 72%); font-size: 11px; font-weight: 700; letter-spacing: .1em; }

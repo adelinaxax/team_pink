@@ -79,7 +79,7 @@
     }
 
     publishPoint(lngLat);
-    if (shouldPan) map.easeTo({ center: [lng, lat], duration: 500 });
+    if (!fitRadiusInView() && shouldPan) map.easeTo({ center: [lng, lat], duration: 500 });
     return true;
   }
 
@@ -112,6 +112,19 @@
   function updateRadiusCircle() {
     const source = map.getSource(circleSourceId);
     if (source && analysisPoint) source.setData(makeCircle(analysisPoint, activeRadius));
+  }
+
+  function fitRadiusInView() {
+    if (!analysisPoint || activeRadius < 3000 || !map.loaded()) return;
+    const coordinates = makeCircle(analysisPoint, activeRadius).geometry.coordinates[0];
+    const bounds = coordinates.reduce(
+      (box, coordinate) => box.extend(coordinate),
+      new maplibregl.LngLatBounds(coordinates[0], coordinates[0])
+    );
+    const view = map.getBounds();
+    if (view.contains(bounds.getSouthWest()) && view.contains(bounds.getNorthEast())) return false;
+    map.fitBounds(bounds, { padding: 48, duration: 500, maxZoom: map.getZoom() });
+    return true;
   }
 
   function addAnalysisLayers() {
@@ -488,6 +501,7 @@
     mapLoaded = true;
     if (mapObjects.length) addObjectLayers();
     window.dispatchEvent(new CustomEvent('mapready'));
+    fitRadiusInView();
   });
   map.on('error', (event) => {
     if (!mapLoaded && !event.sourceId && !event.tile && event.error && !mapErrorReported) {
@@ -522,6 +536,7 @@
     setRadius(radius) {
       activeRadius = radius;
       updateRadiusCircle();
+      fitRadiusInView();
     },
     setBaseMap(baseMapId) {
       const baseMap = settings.baseMaps[baseMapId];

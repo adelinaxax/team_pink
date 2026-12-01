@@ -13,12 +13,12 @@
 
     const placeholder = document.createElement('span');
     placeholder.className = 'object-media-placeholder';
-    placeholder.textContent = 'Фото пока не загрузилось';
+    placeholder.textContent = 'Загрузка изображения';
     media.append(placeholder);
 
     if (typeof imageUrl !== 'string' || !allowedImagePath.test(imageUrl)) {
       console.warn('Пропущена недоверенная ссылка на фото объекта.');
-      placeholder.textContent = 'Фото недоступно';
+      placeholder.textContent = 'Изображение недоступно';
       return media;
     }
 

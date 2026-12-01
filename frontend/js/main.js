@@ -64,10 +64,8 @@
 
     const params = new URLSearchParams(window.location.search);
     const radius = Number(params.get('radius'));
-    if (radius >= 500 && radius <= 2000 && radius % 50 === 0) {
-      const slider = document.getElementById('radius-slider');
-      slider.value = String(radius);
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    if (params.has('radius') && radius >= 100 && radius <= 5000) {
+      window.kazanPanel?.setRadius(radius);
     }
 
     const lat = Number(params.get('lat'));

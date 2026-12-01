@@ -8,7 +8,6 @@
     <title>Казань | Анализ новостроек</title>
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" />
     <link rel="stylesheet" href="css/style.css" />
-    <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="css/object-stats-overlay.css" />
   </head>
   <body>
@@ -60,20 +59,32 @@
           </div>
         </div>
         <section class="map-controls" aria-label="Настройки анализа">
-          <div class="selected-point">
-            <span class="control-label">ТОЧКА АНАЛИЗА</span>
-            <span id="point-coordinates" class="point-coordinates">Не выбрана</span>
+          <div class="selected-point selected-point-row">
+            <div class="selected-point-info">
+              <span class="control-label">ТОЧКА АНАЛИЗА</span>
+              <span id="point-coordinates" class="point-coordinates">Не выбрана</span>
+            </div>
+            <button id="area-stats-btn" class="area-stats-button" type="button" hidden aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3v18h18" />
+                <path d="m7 15 4-4 4 3 5-6" />
+              </svg>
+              <span>Анализ радиуса</span>
+            </button>
           </div>
           <div class="radius-control">
             <div class="section-title-row">
               <h2>Радиус</h2>
               <output id="radius-value" for="radius-slider">1 км</output>
             </div>
-            <input id="radius-slider" class="radius-slider" type="range" min="500" max="2000" step="50" value="1000" aria-label="Радиус поиска в метрах" />
+            <input id="radius-slider" class="radius-slider" type="range" min="0" max="26" step="1" value="10" aria-label="Радиус поиска в метрах" aria-valuemin="100" aria-valuemax="5000" aria-valuenow="1000" aria-valuetext="1 км" />
             <div class="radius-presets" aria-label="Быстрый выбор радиуса">
+              <button class="preset-button" type="button" data-radius="250">250 м</button>
               <button class="preset-button" type="button" data-radius="500">500 м</button>
               <button class="preset-button is-active" type="button" data-radius="1000">1 км</button>
               <button class="preset-button" type="button" data-radius="2000">2 км</button>
+              <button class="preset-button" type="button" data-radius="3000">3 км</button>
+              <button class="preset-button" type="button" data-radius="5000">5 км</button>
             </div>
           </div>
         </section>
@@ -86,13 +97,6 @@
     <script src="js/object-media.js"></script>
     <script src="js/map.js"></script>
     <script src="js/panel.js"></script>
-    <script src="config.js"></script>
-    <script src="api.js"></script>
-    <script src="object-media.js"></script>
-    <script src="map.js"></script>
-    <script src="panel.js"></script>
-    <script src="search.js"></script>
-    <script src="main.js"></script>
     <script src="js/object-stats-overlay.js"></script>
     <script src="js/search.js"></script>
     <script src="js/main.js"></script>

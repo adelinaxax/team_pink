@@ -1,5 +1,53 @@
-/* frontend/object-stats-overlay.css */
+/* Строка «Точка анализа» + компактная кнопка справа */
+.map-controls .selected-point.selected-point-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.map-controls .selected-point-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.map-controls .selected-point-info .point-coordinates {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
+.area-stats-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid rgb(216 27 96 / 28%);
+  border-radius: 9px;
+  background: var(--accent, #d81b60);
+  color: #fff;
+  font-family: 'Manrope', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(216 27 96 / 22%);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+.area-stats-button[hidden] { display: none; }
+.area-stats-button:hover {
+  background: var(--accent-dark, #b81550);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgb(216 27 96 / 30%);
+}
+.area-stats-button:active { transform: translateY(0); }
+.area-stats-button:focus-visible { outline: 3px solid rgb(216 27 96 / 45%); outline-offset: 2px; }
+.area-stats-button svg { width: 14px; height: 14px; flex: 0 0 auto; }
+
+/* Оверлей статистики */
 .object-stats-overlay {
   position: absolute;
   z-index: 700;
@@ -9,6 +57,10 @@
   max-height: calc(100% - 24px);
   display: flex;
   flex-direction: column;
+  transition: width 0.18s ease;
+}
+.object-stats-overlay.is-area-mode {
+  width: min(680px, calc(100% - 24px));
 }
 .object-stats-overlay[hidden] { display: none; }
 
@@ -26,11 +78,26 @@
 .object-stats-header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 12px 14px;
   border-bottom: 1px solid rgb(216 27 96 / 14%);
   background: linear-gradient(110deg, rgb(216 27 96 / 8%), #fff 72%);
 }
+.object-stats-back {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid rgb(216 27 96 / 28%);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--accent, #d81b60);
+  font-family: 'Manrope', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.object-stats-back[hidden] { display: none; }
+.object-stats-back:hover { background: rgb(216 27 96 / 7%); }
+
 .object-stats-title {
   flex: 1;
   min-width: 0;
@@ -68,6 +135,76 @@
 .object-stats-error { margin: 8px 0; color: var(--accent, #d81b60); font-size: 13px; }
 .object-stats-error[hidden] { display: none; }
 
+/* KPI-карточки сводки */
+.area-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.area-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid #edf0f4;
+  border-radius: 10px;
+  background: #fafbfc;
+}
+.area-kpi-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.area-kpi-card.is-accent {
+  border-color: rgb(216 27 96 / 24%);
+  background: rgb(216 27 96 / 5%);
+}
+.area-kpi-label {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.area-kpi-value {
+  color: #111827;
+  font-family: 'Manrope', sans-serif;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.area-kpi-card.is-accent .area-kpi-value {
+  color: var(--accent, #d81b60);
+}
+.area-kpi-sub {
+  color: #6b7280;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+/* Чипы сроков ввода */
+.area-delivery-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.area-chips-label {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+}
+.area-chip {
+  padding: 3px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* Графики */
 .object-stats-chart h3 {
   margin: 16px 0 8px;
   padding: 8px 10px;
@@ -82,34 +219,76 @@
 .object-stats-chart svg { display: block; width: 100%; height: auto; }
 .object-stats-chart svg text { font-family: 'DM Sans', sans-serif; }
 
-/* Стили легенды из price_stats3, заскопленные под оверлей */
 .object-stats-overlay .legend {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   margin-bottom: 6px;
   color: #4a5568;
   font-size: 12px;
 }
 .object-stats-overlay .legend .dot {
   display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 6px;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
   vertical-align: middle;
   border-radius: 50%;
 }
 .object-stats-overlay .legend .dot.blue { background: var(--accent, #d81b60); }
 .object-stats-overlay .legend .dot.red { background: #ef8aae; }
-.object-stats-overlay .legend .axis-note { margin-left: auto; color: #a0aec0; font-size: 11px; }
+.object-stats-overlay .legend .axis-note { margin-left: auto; color: #94a3b8; font-size: 11px; }
+.object-stats-overlay .muted { margin: 8px 0; color: #94a3b8; font-size: 13px; text-align: center; }
 
-.object-stats-overlay .muted { margin: 8px 0; color: #a0aec0; font-size: 13px; text-align: center; }
+/* Таблица сравнения ЖК */
+.area-table-wrap {
+  max-height: 290px;
+  overflow: auto;
+  border: 1px solid #edf0f4;
+  border-radius: 10px;
+}
+.area-objects-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.area-objects-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+.area-objects-table th.is-sortable { cursor: pointer; user-select: none; }
+.area-objects-table th.is-sortable:hover { color: var(--accent, #d81b60); }
+.area-objects-table th.is-sorted { color: var(--accent, #d81b60); }
+.area-objects-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #1e293b;
+  vertical-align: middle;
+}
+.area-objects-table .col-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.area-objects-table .col-name strong { display: block; font-size: 12.5px; font-weight: 700; line-height: 1.25; }
+.area-objects-table .row-sub { display: block; color: #64748b; font-size: 11px; }
+.area-object-row { cursor: pointer; transition: background 0.12s ease; }
+.area-object-row:hover { background: rgb(216 27 96 / 5%); }
+.area-table-hint { margin: 6px 2px 0; color: #94a3b8; font-size: 11px; }
 
 @media (max-width: 760px) {
-  .object-stats-overlay {
+  .object-stats-overlay,
+  .object-stats-overlay.is-area-mode {
     position: fixed;
     inset: 8px;
     width: auto;
     max-height: calc(100vh - 16px);
+  }
+  .area-kpi-grid {
+    grid-template-columns: 1fr;
   }
 }

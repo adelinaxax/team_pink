@@ -8,8 +8,27 @@
   const count = document.getElementById('results-count');
   const resetButton = document.getElementById('reset-point');
 
+  const RADIUS_STOPS = [
+    ...Array.from({ length: 10 }, (_, index) => 100 + index * 100),
+    250,
+    ...Array.from({ length: 16 }, (_, index) => 1250 + index * 250),
+  ].sort((left, right) => left - right);
+
+  function nearestRadius(meters) {
+    const value = Number(meters);
+    if (!Number.isFinite(value)) return 1000;
+    return RADIUS_STOPS.reduce((best, stop) => (
+      Math.abs(stop - value) < Math.abs(best - value) ? stop : best
+    ));
+  }
+
+  slider.min = '0';
+  slider.max = String(RADIUS_STOPS.length - 1);
+  slider.step = '1';
+  slider.value = String(RADIUS_STOPS.indexOf(1000));
+
   let point = null;
-  let radius = Number(slider.value);
+  let radius = 1000;
   let requestId = 0;
   let renderTimer;
   let selectedObjectId = null;
@@ -29,9 +48,12 @@
   }
 
   function emitRadius() {
-    radius = Number(slider.value);
-    radiusValue.value = formatRadius(radius);
-    radiusValue.textContent = radiusValue.value;
+    radius = RADIUS_STOPS[Number(slider.value)] ?? 1000;
+    const label = formatRadius(radius);
+    radiusValue.value = label;
+    radiusValue.textContent = label;
+    slider.setAttribute('aria-valuenow', String(radius));
+    slider.setAttribute('aria-valuetext', label);
     presets.forEach((button) => {
       button.classList.toggle('is-active', Number(button.dataset.radius) === radius);
     });
@@ -213,10 +235,19 @@
 
   slider.addEventListener('input', emitRadius);
   presets.forEach((button) => button.addEventListener('click', () => {
-    slider.value = button.dataset.radius;
+    slider.value = String(RADIUS_STOPS.indexOf(Number(button.dataset.radius)));
     emitRadius();
   }));
   resetButton.addEventListener('click', () => window.kazanMap?.resetPoint());
+
+  window.kazanPanel = {
+    setRadius(meters) {
+      const snapped = nearestRadius(meters);
+      if (snapped < 100 || snapped > 5000) return;
+      slider.value = String(RADIUS_STOPS.indexOf(snapped));
+      emitRadius();
+    },
+  };
 
   emitRadius();
 })();
