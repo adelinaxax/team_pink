@@ -7,8 +7,10 @@
   const summary = document.getElementById('results-summary');
   const count = document.getElementById('results-count');
   const resetButton = document.getElementById('reset-point');
+  const priceFilter = document.getElementById('price-filter');
 
   let point = null;
+  let loadedObjects = [];
   let radius = Number(slider.value);
   let requestId = 0;
   let renderTimer;
@@ -26,6 +28,10 @@
     if (last === 1) return 'объект';
     if (last >= 2 && last <= 4) return 'объекта';
     return 'объектов';
+  }
+
+  function hasPricePerSquareMeter(object) {
+    return Boolean(object.price);
   }
 
   function emitRadius() {
@@ -48,12 +54,43 @@
     }));
   }
 
+  function renderObjects(objects) {
+    const filteredObjects = priceFilter.checked
+      ? objects.filter(hasPricePerSquareMeter)
+      : objects;
+    const numberedObjects = filteredObjects.map((object, index) => ({
+      ...object,
+      number: index + 1
+    }));
+    const visibleObjectIds = new Set(numberedObjects.map((object) => String(object.id)));
+
+    if (selectedObjectId && !visibleObjectIds.has(selectedObjectId)) {
+      selectObject(null);
+      window.ObjectStatsOverlay?.hide();
+    }
+    if (highlightedObjectId && !visibleObjectIds.has(highlightedObjectId)) {
+      highlight(null);
+    }
+
+    count.textContent = priceFilter.checked
+      ? `С ценой за м²: ${numberedObjects.length} из ${objects.length}`
+      : `Найдено ${objects.length} ${pluralizeObjects(objects.length)} в радиусе ${formatRadius(radius)}`;
+    state.hidden = numberedObjects.length > 0;
+    state.className = 'results-state';
+    state.textContent = objects.length > 0 && priceFilter.checked
+      ? 'В радиусе нет объектов с доступной ценой за м².'
+      : 'Объекты не найдены.';
+    list.replaceChildren(...numberedObjects.map(createObjectCard));
+    window.kazanMap?.showObjects(numberedObjects);
+  }
+
   function render() {
     window.clearTimeout(renderTimer);
     if (!point) {
       requestId += 1;
       summary.hidden = true;
       count.textContent = '';
+      loadedObjects = [];
       state.hidden = false;
       state.className = 'results-state';
       state.textContent = 'Кликните на карту, чтобы выбрать точку';
@@ -71,18 +108,14 @@
     window.ObjectsApi.getObjects({ ...point, radius })
       .then((objects) => {
         if (currentRequest !== requestId) return;
-        const numberedObjects = objects.map((object, index) => ({ ...object, number: index + 1 }));
+        loadedObjects = objects;
         summary.hidden = false;
-        count.textContent = `Найдено ${objects.length} ${pluralizeObjects(objects.length)} в радиусе ${formatRadius(radius)}`;
-        state.hidden = objects.length > 0;
-        state.className = 'results-state';
-        state.textContent = 'Объекты не найдены.';
-        list.replaceChildren(...numberedObjects.map(createObjectCard));
-        window.kazanMap?.showObjects(numberedObjects);
+        renderObjects(loadedObjects);
       })
       .catch((error) => {
         if (currentRequest !== requestId) return;
         summary.hidden = true;
+        loadedObjects = [];
         state.hidden = false;
         state.className = 'results-state is-error';
         state.textContent = `Не удалось загрузить объекты: ${error.message}`;
@@ -120,7 +153,9 @@
     if (object.site_status) metrics.push(createMetric('Статус', object.site_status));
     if (object.ready_date) metrics.push(createMetric('Дата ввода / план', object.ready_date));
 
-    if (object.price) metrics.push(createMetric('Цена за м²', `~${object.price.toLocaleString('ru-RU')} ₽`));
+    if (hasPricePerSquareMeter(object)) {
+      metrics.push(createMetric('Цена за м²', `~${object.price.toLocaleString('ru-RU')} ₽`));
+    }
     if (object.sales_pace) metrics.push(createMetric('Темп продаж', `${object.sales_pace} ДДУ/мес.`));
     
     const details = document.createElement('div');
@@ -217,6 +252,9 @@
     emitRadius();
   }));
   resetButton.addEventListener('click', () => window.kazanMap?.resetPoint());
+  priceFilter.addEventListener('change', () => {
+    if (point) renderObjects(loadedObjects);
+  });
 
   emitRadius();
 })();
