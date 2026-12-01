@@ -67,6 +67,7 @@
   }
 
   function showSkeletons() {
+    window.FormulaPopover?.close(true);
     list.replaceChildren(...Array.from({ length: 3 }, () => {
       const card = document.createElement('li');
       card.className = 'skeleton-card';
@@ -77,6 +78,7 @@
   }
 
   function renderObjects(objects) {
+    window.FormulaPopover?.close(true);
     const filteredObjects = priceFilter.checked
       ? objects.filter(hasPricePerSquareMeter)
       : objects;
@@ -110,6 +112,7 @@
     window.clearTimeout(renderTimer);
     if (!point) {
       requestId += 1;
+      window.FormulaPopover?.close(true);
       summary.hidden = true;
       count.textContent = '';
       loadedObjects = [];
@@ -176,10 +179,34 @@
     if (object.ready_date) metrics.push(createMetric('Дата ввода / план', object.ready_date));
 
     if (hasPricePerSquareMeter(object)) {
-      metrics.push(createMetric('Цена за м²', `~${object.price.toLocaleString('ru-RU')} ₽`));
+      metrics.push(
+        createMetric('Цена за м²', `~${object.price.toLocaleString('ru-RU')} ₽`, {
+          key: `card_price_${object.id}`,
+          scope: 'sidebar',
+          formulaSpec: () => ({
+            title: 'Цена за м² (новые ДДУ)',
+            desc: 'Прирост стоимости проданных квартир между двумя последними декларациями, делённый на прирост их площади.',
+            formula: `ΔЦена ДДУ ÷ ΔПлощадь ≈ ${object.price.toLocaleString('ru-RU')} ₽/м²`,
+            meta: 'Точные суммы и помесячный график — по клику на карточку ЖК',
+          }),
+        })
+      );
     }
-    if (object.sales_pace) metrics.push(createMetric('Темп продаж', `${object.sales_pace} ДДУ/мес.`));
-    
+    if (object.sales_pace) {
+      metrics.push(
+        createMetric('Темп продаж', `${object.sales_pace} ДДУ/мес.`, {
+          key: `card_pace_${object.id}`,
+          scope: 'sidebar',
+          formulaSpec: () => ({
+            title: 'Темп продаж ЖК',
+            desc: 'Прирост заключённых договоров ДДУ между двумя последними отчётами ПД, делённый на число месяцев между ними.',
+            formula: `ΔДДУ ÷ Δмес. = ${object.sales_pace} ДДУ/мес.`,
+            meta: 'Точное число договоров и период — по клику на карточку ЖК',
+          }),
+        })
+      );
+    }
+
     const details = document.createElement('div');
     details.className = 'object-details';
     details.append(...metrics);
@@ -195,11 +222,13 @@
     item.addEventListener('mouseleave', () => highlight(null));
     item.addEventListener('focus', () => highlight(object.id));
     item.addEventListener('blur', () => highlight(null));
-    item.addEventListener('click', () => {
+    item.addEventListener('click', (event) => {
+      if (event.target.closest('[data-formula-trigger]')) return;
       selectObject(object.id);
       window.kazanMap?.openObject(object.id);
     });
     item.addEventListener('keydown', (event) => {
+      if (event.target.closest('[data-formula-trigger]')) return;
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         selectObject(object.id);
@@ -209,14 +238,27 @@
     return item;
   }
 
-  function createMetric(label, value) {
+  function createMetric(label, value, formulaOptions = null) {
     const metric = document.createElement('div');
     metric.className = 'object-metric';
+
+    const head = document.createElement('div');
+    head.className = 'object-metric-head';
     const metricLabel = document.createElement('span');
+    metricLabel.className = 'object-metric-label';
     metricLabel.textContent = label;
+    head.append(metricLabel);
+
     const metricValue = document.createElement('strong');
     metricValue.textContent = value;
-    metric.append(metricLabel, metricValue);
+    metric.append(head, metricValue);
+
+    if (formulaOptions?.formulaSpec && window.FormulaPopover) {
+      window.FormulaPopover.attach(metric, formulaOptions.formulaSpec, {
+        key: formulaOptions.key,
+        scope: formulaOptions.scope,
+      });
+    }
     return metric;
   }
 

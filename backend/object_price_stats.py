@@ -120,7 +120,6 @@ def _best_composition(
     total_inv = sum(cap_list) or 1
     shares = [c / total_inv for c in cap_list]
 
-    # Суффиксные границы и ёмкость для отсечения невозможных веток перебора
     suffix_min = [0.0] * k
     suffix_max = [0.0] * k
     suffix_cap = [0] * k
@@ -533,6 +532,7 @@ def _analyze_single_object(
                 ):
                     point["new_m2"] = candidate_m2
                     delta_info = {
+                        "prev_date": previous["date"],
                         "date": point["date"],
                         "m_diff": m_diff,
                         "delta_count": delta_count,
@@ -589,13 +589,36 @@ def _analyze_single_object(
     allowed_rooms = {r for r in room_types if len(areas_by_rooms[r]) >= min_units}
     prices_by_rooms = _estimate_room_prices(ols_equations, room_types, allowed_rooms)
 
+    lp = points[-1] if points else None
+    ld = latest_valid_delta
+    summary = {
+        "reports_count": len(points),
+        "latest_period": _month_label(lp["date"]) if lp else None,
+        "accumulated_m2": round(lp["m2"]) if lp else None,
+        "accumulated_ddu": lp["ddu_count"] if lp else None,
+        "accumulated_area": round(lp["area"], 1) if lp else None,
+        "accumulated_price": round(lp["price"]) if lp else None,
+        "new_m2": round(ld["new_m2"]) if ld else None,
+        "sales_pace": round(ld["monthly_ddu"], 1) if ld else None,
+        "delta_count": ld["delta_count"] if ld else None,
+        "delta_area": round(ld["delta_area"], 1) if ld else None,
+        "delta_price": round(ld["delta_price"]) if ld else None,
+        "delta_months": ld["m_diff"] if ld else None,
+        "delta_period": (
+            f"{_month_label(ld['prev_date'])} → {_month_label(ld['date'])}"
+            if ld else None
+        ),
+        "ols_equations_count": len(ols_equations),
+    }
+
     return {
         "points": points,
         "monthly_deltas": monthly_deltas,
-        "latest_point": points[-1] if points else None,
-        "latest_delta": latest_valid_delta,
+        "latest_point": lp,
+        "latest_delta": ld,
         "prices_by_rooms": prices_by_rooms,
         "pooled_equations": ols_equations,
+        "summary": summary,
     }
 
 
@@ -618,23 +641,22 @@ def _build_area_analytics(
     area_room_unit_counts: dict[int, int] = defaultdict(int)
     ols_object_count = 0
 
-    # Инвентарь (квартирография)
     inv_buckets: dict[int, dict[str, float]] = defaultdict(lambda: {"count": 0.0, "area_sum": 0.0})
     total_lots_all = 0
     total_lots_area_all = 0.0
 
-    # Распроданность (только по ЖК, где есть и лоты, и продажи)
     sell_through_sold = 0
     sell_through_total = 0
+    sell_through_objects = 0
 
-    # Коммерция и паркинг (последний валидный срез по каждому ЖК)
     comm_price_sum = 0.0
     comm_area_sum = 0.0
     comm_count_sum = 0
+    comm_objects = 0
     park_price_sum = 0.0
     park_count_sum = 0
+    park_objects = 0
 
-    # Статусы и сроки ввода
     objects_building = 0
     objects_ready = 0
     delivery_years: dict[str, int] = defaultdict(int)
@@ -677,7 +699,6 @@ def _build_area_analytics(
 
         raw_sales = sales_by_obj.get(oid, [])
 
-        # Последние валидные коммерция и паркинг по этому объекту
         last_comm = None
         last_park = None
         for row in raw_sales:
@@ -700,9 +721,11 @@ def _build_area_analytics(
             comm_count_sum += last_comm[0]
             comm_area_sum += last_comm[1]
             comm_price_sum += last_comm[2]
+            comm_objects += 1
         if last_park:
             park_count_sum += last_park[0]
             park_price_sum += last_park[1]
+            park_objects += 1
 
         res = _analyze_single_object(raw_sales, areas_by_rooms)
 
@@ -723,7 +746,6 @@ def _build_area_analytics(
                 area_acc_by_month[ym]["price"] += pt["price"]
                 area_acc_by_month[ym]["area"] += pt["area"]
 
-        # Распределяем валидные дельты по месяцам (при пропуске до 3 мес. равномерно)
         for d_info in res["monthly_deltas"]:
             m_diff = d_info["m_diff"]
             if 1 <= m_diff <= 3:
@@ -749,7 +771,6 @@ def _build_area_analytics(
             all_pooled_equations.append(eq)
             all_room_types.update(eq["areas"].keys())
 
-        # Распроданность конкретного ЖК
         obj_sell_through = None
         if obj_total_lots > 0 and res["latest_point"]:
             sold_ddu = res["latest_point"]["ddu_count"]
@@ -758,6 +779,7 @@ def _build_area_analytics(
                 obj_sell_through = round(capped_sold / obj_total_lots * 100.0, 1)
                 sell_through_sold += capped_sold
                 sell_through_total += obj_total_lots
+                sell_through_objects += 1
 
         objects_table.append({
             "id": oid,
@@ -772,7 +794,6 @@ def _build_area_analytics(
             "total_lots": obj_total_lots or None,
         })
 
-    # Собираем единую помесячную кривую цен по локации
     sorted_yms = sorted(area_acc_by_month.keys())
     area_points = []
     for ym in sorted_yms:
@@ -791,7 +812,6 @@ def _build_area_analytics(
             "new_m2": new_m2,
         })
 
-    # Объём сделок собираем по всем месяцам area_new_by_month (без потерь на пропусках ПД)
     demand_points = []
     for ym in sorted(area_new_by_month.keys()):
         nb = area_new_by_month[ym]
@@ -804,8 +824,6 @@ def _build_area_analytics(
                 "price": nb["price"],
             })
 
-    # Оценка цены м² по комнатности в локации:
-    # приоритет — медиана объектных OLS (без смешения классов ЖК), фолбэк — общий пулинг
     sorted_rooms = sorted(all_room_types)
     area_min_units = (
         MIN_UNITS_FOR_ROOM_ESTIMATE
@@ -847,7 +865,6 @@ def _build_area_analytics(
     else:
         rooms_note = ""
 
-    # Для вилки и медианы по ЖК берём актуальные объекты (сделки за последние 12 мес.)
     recent_obj_prices: list[float] = []
     if latest_deltas_by_obj:
         latest_delta_date = max(d for d, _ in latest_deltas_by_obj)
@@ -856,13 +873,17 @@ def _build_area_analytics(
             if _months_between(d, latest_delta_date) <= 12
         ] or [p for _, p in latest_deltas_by_obj]
 
-    # Актуальные сводные KPI по локации (окно до 6 календарных месяцев)
     avg_new_m2 = None
     monthly_ddu = None
     monthly_area = None
     monthly_revenue_mln = None
     avg_deal_price = None
     avg_deal_area = None
+    demand_window_months = None
+    demand_tot_ddu = None
+    demand_tot_area = None
+    demand_tot_price = None
+    demand_period_label = None
 
     if demand_points:
         first_d_date = demand_points[0]["date"]
@@ -876,6 +897,16 @@ def _build_area_analytics(
             tot_ddu = sum(p["ddu"] for p in recent_demand)
             tot_area = sum(p["area"] for p in recent_demand)
             tot_price = sum(p["price"] for p in recent_demand)
+            demand_window_months = window_months
+            demand_tot_ddu = round(tot_ddu, 1)
+            demand_tot_area = round(tot_area, 1)
+            demand_tot_price = round(tot_price)
+            win_start = recent_demand[0]["date"]
+            demand_period_label = (
+                _month_label(last_d_date)
+                if win_start == last_d_date
+                else f"{_month_label(win_start)} — {_month_label(last_d_date)}"
+            )
             if tot_area > 0:
                 avg_new_m2 = round(tot_price / tot_area)
             monthly_ddu = round(tot_ddu / window_months, 1)
@@ -889,14 +920,19 @@ def _build_area_analytics(
         tot_area = sum(d["delta_area"] for d in latest_deltas_all)
         tot_price = sum(d["delta_price"] for d in latest_deltas_all)
         tot_ddu = sum(d["delta_count"] for d in latest_deltas_all)
+        demand_tot_ddu = round(tot_ddu, 1)
+        demand_tot_area = round(tot_area, 1)
+        demand_tot_price = round(tot_price)
         if tot_area > 0:
             avg_new_m2 = round(tot_price / tot_area)
         if tot_ddu > 0:
             avg_deal_price = round(tot_price / tot_ddu)
             avg_deal_area = round(tot_area / tot_ddu, 1)
 
-    # Динамика цены за год (YoY %): сравниваем последние 3 мес. новых сделок с тем же окном год назад
     yoy_change_pct = None
+    yoy_recent_m2 = None
+    yoy_prev_m2 = None
+    yoy_mode = None
     if len(area_points) >= 6:
         latest_date = area_points[-1]["date"]
         recent_new = [
@@ -912,19 +948,22 @@ def _build_area_analytics(
             y_avg = statistics.mean(p["new_m2"] for p in year_ago_new)
             if y_avg > 0:
                 yoy_change_pct = round((r_avg - y_avg) / y_avg * 100.0, 1)
+                yoy_recent_m2 = round(r_avg)
+                yoy_prev_m2 = round(y_avg)
+                yoy_mode = "new"
         else:
             year_ago_acc = [
                 p for p in area_points
                 if 11 <= _months_between(p["date"], latest_date) <= 13
             ]
             if year_ago_acc and year_ago_acc[-1]["m2"] > 0:
-                yoy_change_pct = round(
-                    (area_points[-1]["m2"] - year_ago_acc[-1]["m2"])
-                    / year_ago_acc[-1]["m2"] * 100.0,
-                    1,
-                )
+                y_prev = year_ago_acc[-1]["m2"]
+                y_curr = area_points[-1]["m2"]
+                yoy_change_pct = round((y_curr - y_prev) / y_prev * 100.0, 1)
+                yoy_recent_m2 = round(y_curr)
+                yoy_prev_m2 = round(y_prev)
+                yoy_mode = "acc"
 
-    # Сортировка таблицы сроков ввода
     delivery_breakdown = []
     if delivery_years.get("Сданы"):
         delivery_breakdown.append({"label": "Сданы", "count": delivery_years["Сданы"]})
@@ -935,7 +974,6 @@ def _build_area_analytics(
             {"label": "Срок не указан", "count": delivery_years["Срок не указан"]}
         )
 
-    # Форматируем квартирографию для SVG
     labeled_inventory = {}
     for k in sorted(inv_buckets):
         label = "4+-комн." if k >= 4 else f"{k}-комн."
@@ -970,6 +1008,29 @@ def _build_area_analytics(
         "parking_sold_count": park_count_sum or None,
     }
 
+    formula_meta = {
+        "demand_window_months": demand_window_months,
+        "demand_period_label": demand_period_label,
+        "demand_total_ddu": demand_tot_ddu,
+        "demand_total_area": demand_tot_area,
+        "demand_total_price": demand_tot_price,
+        "recent_price_objects": len(recent_obj_prices),
+        "yoy_recent_m2": yoy_recent_m2,
+        "yoy_prev_m2": yoy_prev_m2,
+        "yoy_mode": yoy_mode,
+        "acc_total_price": round(acc_price_sum_latest) if acc_area_sum_latest > 0 else None,
+        "acc_total_area": round(acc_area_sum_latest, 1) if acc_area_sum_latest > 0 else None,
+        "sell_through_sold": sell_through_sold or None,
+        "sell_through_total": sell_through_total or None,
+        "sell_through_objects": sell_through_objects or None,
+        "total_lots_area": round(total_lots_area_all, 1) if total_lots_all > 0 else None,
+        "comm_total_price": round(comm_price_sum) if comm_area_sum > 0 else None,
+        "comm_total_area": round(comm_area_sum, 1) if comm_area_sum > 0 else None,
+        "comm_objects": comm_objects or None,
+        "park_total_price": round(park_price_sum) if park_count_sum > 0 else None,
+        "park_objects": park_objects or None,
+    }
+
     return {
         "area": {
             "lat": round(lat, 5),
@@ -978,6 +1039,7 @@ def _build_area_analytics(
             "objects_total": len(objects_data),
         },
         "kpis": kpis,
+        "formula_meta": formula_meta,
         "delivery_breakdown": delivery_breakdown,
         "price_svg": _svg_months(area_points, f"₽/м² · {objects_with_sales} ЖК"),
         "demand_svg": _svg_demand(demand_points),
@@ -1047,6 +1109,7 @@ async def object_price_stats(
             "name": object_row.name,
             "address": object_row.address,
         },
+        "summary": result["summary"],
         "price_svg": _svg_months(result["points"], "₽/м²"),
         "rooms_svg": _svg_rooms(result["prices_by_rooms"]),
     }

@@ -56,6 +56,341 @@
     return `${fmtNum(Number(rubles) / 1_000_000, 2)} млн ₽`;
   }
 
+  // =========================================================================
+  // Единый плавающий поповер с формулами (hover + клик для закрепления + Esc)
+  // =========================================================================
+  const FormulaPopover = (() => {
+    const specs = new WeakMap();
+    let popEl = null;
+    let popTitle = null;
+    let popBadge = null;
+    let popDesc = null;
+    let popBox = null;
+    let popMeta = null;
+
+    let activeTrigger = null;
+    let pinnedTrigger = null;
+    let pinnedKey = null;
+    let pinnedScope = null;
+    let showTimer = null;
+    let hideTimer = null;
+    let initialized = false;
+
+    function ensureDom() {
+      if (popEl) return;
+      popEl = document.createElement('aside');
+      popEl.id = 'formula-popover';
+      popEl.className = 'formula-popover';
+      popEl.hidden = true;
+      popEl.setAttribute('role', 'tooltip');
+
+      popEl.innerHTML =
+        '<div class="formula-pop-head">' +
+          '<span class="formula-pop-title"></span>' +
+          '<span class="formula-pop-badge"></span>' +
+        '</div>' +
+        '<p class="formula-pop-desc"></p>' +
+        '<div class="formula-pop-box"></div>' +
+        '<p class="formula-pop-meta" hidden></p>';
+
+      popTitle = popEl.querySelector('.formula-pop-title');
+      popBadge = popEl.querySelector('.formula-pop-badge');
+      popDesc = popEl.querySelector('.formula-pop-desc');
+      popBox = popEl.querySelector('.formula-pop-box');
+      popMeta = popEl.querySelector('.formula-pop-meta');
+
+      popEl.addEventListener('pointerenter', () => {
+        window.clearTimeout(hideTimer);
+      });
+      popEl.addEventListener('pointerleave', (e) => {
+        if (e.pointerType === 'touch' || pinnedTrigger) return;
+        scheduleHide();
+      });
+
+      document.body.appendChild(popEl);
+    }
+
+    function position(trigger) {
+      if (!popEl || !trigger || !document.body.contains(trigger)) return;
+      const rect = trigger.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+
+      const popW = popEl.offsetWidth || 320;
+      const popH = popEl.offsetHeight || 130;
+      const margin = 12;
+      const gap = 8;
+
+      let left = rect.left + rect.width / 2 - popW / 2;
+      left = Math.max(margin, Math.min(window.innerWidth - popW - margin, left));
+
+      let top = rect.bottom + gap;
+      if (top + popH > window.innerHeight - margin) {
+        const aboveTop = rect.top - gap - popH;
+        if (aboveTop >= margin) {
+          top = aboveTop;
+        } else {
+          top = Math.max(margin, window.innerHeight - popH - margin);
+        }
+      }
+
+      popEl.style.left = `${Math.round(left)}px`;
+      popEl.style.top = `${Math.round(top)}px`;
+    }
+
+    function renderContent(trigger, pinned) {
+      const entry = specs.get(trigger);
+      if (!entry) return false;
+      const spec = typeof entry.getSpec === 'function' ? entry.getSpec() : entry.getSpec;
+      if (!spec) return false;
+
+      ensureDom();
+      popTitle.textContent = spec.title || 'Расчёт показателя';
+      popBadge.textContent = pinned ? 'Закреплено · Esc' : 'Клик — закрепить';
+      popDesc.textContent = spec.desc || '';
+
+      if (spec.formula) {
+        popBox.textContent = spec.formula;
+        popBox.hidden = false;
+      } else {
+        popBox.textContent = '';
+        popBox.hidden = true;
+      }
+
+      if (spec.meta) {
+        popMeta.textContent = spec.meta;
+        popMeta.hidden = false;
+      } else {
+        popMeta.textContent = '';
+        popMeta.hidden = true;
+      }
+
+      popEl.classList.toggle('is-pinned', pinned);
+      return true;
+    }
+
+    function open(trigger, pinned = false) {
+      if (!trigger || !document.body.contains(trigger)) return;
+      if (!renderContent(trigger, pinned)) return;
+
+      if (activeTrigger && activeTrigger !== trigger) {
+        activeTrigger.classList.remove('is-formula-active');
+      }
+      if (pinnedTrigger && pinnedTrigger !== trigger) {
+        pinnedTrigger.classList.remove('is-formula-pinned');
+        pinnedTrigger.setAttribute('aria-expanded', 'false');
+      }
+
+      activeTrigger = trigger;
+      trigger.classList.add('is-formula-active');
+
+      if (pinned) {
+        const entry = specs.get(trigger);
+        pinnedTrigger = trigger;
+        pinnedKey = entry?.key || null;
+        pinnedScope = entry?.scope || null;
+        trigger.classList.add('is-formula-pinned');
+        trigger.setAttribute('aria-expanded', 'true');
+      } else {
+        trigger.setAttribute('aria-expanded', 'false');
+      }
+
+      popEl.hidden = false;
+      popEl.style.visibility = 'hidden';
+      position(trigger);
+      popEl.style.visibility = '';
+      window.requestAnimationFrame(() => {
+        if (popEl && !popEl.hidden) popEl.classList.add('is-visible');
+      });
+    }
+
+    function close(force = false) {
+      window.clearTimeout(showTimer);
+      window.clearTimeout(hideTimer);
+      if (!force && pinnedTrigger) return;
+
+      if (pinnedTrigger) {
+        pinnedTrigger.classList.remove('is-formula-pinned', 'is-formula-active');
+        pinnedTrigger.setAttribute('aria-expanded', 'false');
+        pinnedTrigger = null;
+        pinnedKey = null;
+        pinnedScope = null;
+      }
+      if (activeTrigger) {
+        activeTrigger.classList.remove('is-formula-active');
+        activeTrigger = null;
+      }
+      if (popEl) {
+        popEl.classList.remove('is-visible', 'is-pinned');
+        popEl.hidden = true;
+      }
+    }
+
+    function scheduleHide() {
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => close(false), 120);
+    }
+
+    function isTriggerVisibleInContainer(trigger) {
+      const container = trigger.closest('.object-stats-body, .object-list');
+      if (!container) return true;
+      const tRect = trigger.getBoundingClientRect();
+      const cRect = container.getBoundingClientRect();
+      return tRect.bottom > cRect.top + 4 && tRect.top < cRect.bottom - 4;
+    }
+
+    function initGlobalListeners() {
+      if (initialized) return;
+      initialized = true;
+
+      document.addEventListener('pointerover', (e) => {
+        if (e.pointerType === 'touch' || pinnedTrigger) return;
+        const trigger = e.target.closest?.('[data-formula-trigger]');
+        if (!trigger) return;
+        window.clearTimeout(hideTimer);
+        if (activeTrigger === trigger && popEl && !popEl.hidden) return;
+        window.clearTimeout(showTimer);
+        showTimer = window.setTimeout(() => open(trigger, false), 135);
+      });
+
+      document.addEventListener('pointerout', (e) => {
+        if (e.pointerType === 'touch' || pinnedTrigger) return;
+        const trigger = e.target.closest?.('[data-formula-trigger]');
+        if (!trigger) return;
+        const next = e.relatedTarget;
+        if (next && (trigger.contains(next) || popEl?.contains(next))) return;
+        window.clearTimeout(showTimer);
+        scheduleHide();
+      });
+
+      document.addEventListener('click', (e) => {
+        if (popEl && popEl.contains(e.target)) return;
+        const trigger = e.target.closest?.('[data-formula-trigger]');
+        if (trigger) {
+          e.stopPropagation();
+          window.clearTimeout(showTimer);
+          window.clearTimeout(hideTimer);
+          if (pinnedTrigger === trigger) {
+            close(true);
+          } else {
+            open(trigger, true);
+          }
+          return;
+        }
+        if (pinnedTrigger) {
+          close(true);
+        }
+      });
+
+      document.addEventListener(
+        'keydown',
+        (e) => {
+          if (e.key === 'Escape' && (pinnedTrigger || (popEl && !popEl.hidden))) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            close(true);
+            return;
+          }
+          if ((e.key === 'Enter' || e.key === ' ') && document.activeElement) {
+            const trigger = document.activeElement.closest?.('[data-formula-trigger]');
+            if (trigger) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (pinnedTrigger === trigger) {
+                close(true);
+              } else {
+                open(trigger, true);
+              }
+            }
+          }
+        },
+        true
+      );
+
+      window.addEventListener(
+        'scroll',
+        () => {
+          if (!popEl || popEl.hidden || !activeTrigger) return;
+          if (!document.body.contains(activeTrigger)) {
+            close(true);
+            return;
+          }
+          if (!pinnedTrigger) {
+            close(false);
+            return;
+          }
+          if (!isTriggerVisibleInContainer(pinnedTrigger)) {
+            close(true);
+            return;
+          }
+          position(pinnedTrigger);
+        },
+        true
+      );
+
+      window.addEventListener('resize', () => {
+        if (!popEl || popEl.hidden || !activeTrigger) return;
+        if (!document.body.contains(activeTrigger)) {
+          close(true);
+          return;
+        }
+        position(activeTrigger);
+      });
+    }
+
+    function attach(el, getSpec, options = {}) {
+      if (!el) return el;
+      initGlobalListeners();
+      el.dataset.formulaTrigger = '1';
+      if (options.key) el.dataset.formulaKey = options.key;
+      if (options.scope) el.dataset.formulaScope = options.scope;
+      el.classList.add('has-formula-trigger');
+
+      if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+      if (!el.hasAttribute('role')) el.setAttribute('role', 'button');
+      el.setAttribute('aria-expanded', 'false');
+
+      if (options.pill !== false && !el.querySelector('.formula-info-pill')) {
+        const pill = document.createElement('span');
+        pill.className = 'formula-info-pill';
+        pill.setAttribute('aria-hidden', 'true');
+        pill.textContent = 'i';
+        const labelTarget = el.querySelector('.area-kpi-label, .object-metric-head');
+        if (labelTarget) {
+          labelTarget.append(pill);
+        } else {
+          el.append(pill);
+        }
+      }
+
+      specs.set(el, {
+        getSpec,
+        key: options.key || null,
+        scope: options.scope || null,
+      });
+      return el;
+    }
+
+    function syncScope(scope, rootEl) {
+      if (!pinnedScope || pinnedScope !== scope) return;
+      if (!pinnedKey || !rootEl) {
+        close(true);
+        return;
+      }
+      const nextTrigger = rootEl.querySelector(
+        `[data-formula-scope="${CSS.escape(scope)}"][data-formula-key="${CSS.escape(pinnedKey)}"]`
+      );
+      if (nextTrigger) {
+        open(nextTrigger, true);
+      } else {
+        close(true);
+      }
+    }
+
+    return Object.freeze({ attach, close, syncScope });
+  })();
+
+  window.FormulaPopover = FormulaPopover;
+
   function ensureOverlay() {
     if (overlay) return;
 
@@ -127,6 +462,7 @@
 
   function hide() {
     if (!overlay) return;
+    FormulaPopover.close(true);
     overlay.hidden = true;
     overlay.classList.remove('is-area-mode');
     currentMode = null;
@@ -138,6 +474,9 @@
 
   function showLoading(title, mode) {
     ensureOverlay();
+    if (currentMode !== mode) {
+      FormulaPopover.close(true);
+    }
     currentMode = mode;
     overlay.hidden = false;
     overlay.classList.toggle('is-area-mode', mode === 'area');
@@ -152,18 +491,23 @@
   }
 
   function showError(message) {
+    FormulaPopover.close(true);
     loadingEl.hidden = true;
     errorEl.hidden = false;
     errorEl.textContent = message;
   }
 
-  function makeKpiCard(label, value, sub = '', accent = false) {
+  function makeKpiCard(label, value, sub = '', options = {}) {
+    const { accent = false, key = null, scope = 'area', formulaSpec = null } = options;
     const card = document.createElement('div');
     card.className = accent ? 'area-kpi-card is-accent' : 'area-kpi-card';
 
     const labelEl = document.createElement('span');
     labelEl.className = 'area-kpi-label';
-    labelEl.textContent = label;
+    const labelText = document.createElement('span');
+    labelText.className = 'area-kpi-label-text';
+    labelText.textContent = label;
+    labelEl.append(labelText);
 
     const valEl = document.createElement('strong');
     valEl.className = 'area-kpi-value';
@@ -177,6 +521,10 @@
       subEl.textContent = sub;
       card.append(subEl);
     }
+
+    if (formulaSpec) {
+      FormulaPopover.attach(card, formulaSpec, { key, scope });
+    }
     return card;
   }
 
@@ -187,6 +535,99 @@
 
     const wrap = document.createElement('div');
     wrap.className = 'object-stats-content';
+
+    const s = data.summary || {};
+    if (s.accumulated_m2 != null || s.new_m2 != null || s.sales_pace != null) {
+      const strip = document.createElement('div');
+      strip.className = 'area-kpi-grid object-kpi-strip';
+
+      strip.append(
+        makeKpiCard(
+          'Цена м² (новые ДДУ)',
+          s.new_m2 ? `${fmtInt(s.new_m2)} ₽` : '—',
+          s.delta_period || 'нет свежей дельты',
+          {
+            accent: true,
+            key: 'obj_new_m2',
+            scope: 'object',
+            formulaSpec: () =>
+              s.new_m2 && s.delta_price && s.delta_area
+                ? {
+                    title: 'Цена м² (новые ДДУ)',
+                    desc: 'Прирост суммарной цены жилых ДДУ между двумя последними отчётами ПД, делённый на прирост проданной площади.',
+                    formula: `${fmtPriceMln(s.delta_price)} ÷ ${fmtNum(s.delta_area, 1)} м² = ${fmtInt(s.new_m2)} ₽/м²`,
+                    meta: `Период отчётов: ${s.delta_period} · ${fmtInt(s.delta_count)} ДДУ`,
+                  }
+                : {
+                    title: 'Цена м² (новые ДДУ)',
+                    desc: 'Считается по разнице (дельте) между двумя последовательными декларациями.',
+                    formula:
+                      s.reports_count <= 1
+                        ? 'В базе только 1 отчёт с продажами — дельту вычислить нельзя'
+                        : 'Нет прироста жилых ДДУ в последних отчётах ПД',
+                  },
+          }
+        )
+      );
+
+      strip.append(
+        makeKpiCard(
+          'Темп продаж',
+          s.sales_pace != null ? `${fmtNum(s.sales_pace, 1)} ДДУ/мес.` : '—',
+          s.delta_period
+            ? `+${fmtInt(s.delta_count)} ДДУ за ${s.delta_months} мес.`
+            : 'нет свежей дельты',
+          {
+            key: 'obj_sales_pace',
+            scope: 'object',
+            formulaSpec: () =>
+              s.sales_pace != null && s.delta_count != null
+                ? {
+                    title: 'Темп продаж ЖК',
+                    desc: 'Прирост количества заключённых ДДУ между двумя последними декларациями, делённый на число месяцев между ними.',
+                    formula: `${fmtInt(s.delta_count)} ДДУ ÷ ${s.delta_months} мес. = ${fmtNum(s.sales_pace, 1)} ДДУ/мес.`,
+                    meta: `Период отчётов: ${s.delta_period}`,
+                  }
+                : {
+                    title: 'Темп продаж ЖК',
+                    desc: 'Требует минимум два отчёта ПД с приростом договоров ДДУ.',
+                    formula:
+                      s.reports_count <= 1
+                        ? 'В базе только 1 отчёт с продажами — прирост за месяц не определить'
+                        : 'Новых жилых ДДУ в последнем периоде не зафиксировано',
+                  },
+          }
+        )
+      );
+
+      strip.append(
+        makeKpiCard(
+          'Накопленная цена м²',
+          s.accumulated_m2 ? `${fmtInt(s.accumulated_m2)} ₽` : '—',
+          s.latest_period
+            ? `по ${s.latest_period} · ${fmtInt(s.accumulated_ddu)} ДДУ`
+            : '',
+          {
+            key: 'obj_acc_m2',
+            scope: 'object',
+            formulaSpec: () =>
+              s.accumulated_m2 && s.accumulated_price && s.accumulated_area
+                ? {
+                    title: 'Накопленная средняя цена м²',
+                    desc: 'Общая сумма всех жилых ДДУ с начала продаж по последнему отчёту ПД, делённая на всю проданную площадь.',
+                    formula: `${fmtPriceMln(s.accumulated_price)} ÷ ${fmtNum(s.accumulated_area, 1)} м² = ${fmtInt(s.accumulated_m2)} ₽/м²`,
+                    meta: `Всего в отчёте на ${s.latest_period}: ${fmtInt(s.accumulated_ddu)} ДДУ`,
+                  }
+                : {
+                    title: 'Накопленная средняя цена м²',
+                    desc: 'Нет валидных данных в разделе 19.7 проектной декларации.',
+                  },
+          }
+        )
+      );
+
+      wrap.append(strip);
+    }
 
     const price = document.createElement('section');
     price.className = 'object-stats-chart';
@@ -202,6 +643,7 @@
 
     wrap.append(price, rooms);
     bodyEl.append(wrap);
+    FormulaPopover.syncScope('object', wrap);
   }
 
   function renderObjectsTable(rows) {
@@ -356,7 +798,10 @@
     wrap.className = 'object-stats-content';
 
     const kpis = data.kpis || {};
+    const fm = data.formula_meta || {};
+
     if (!kpis.objects_total) {
+      FormulaPopover.close(true);
       const empty = document.createElement('p');
       empty.className = 'muted';
       empty.textContent = 'В выбранном радиусе нет объектов. Попробуйте увеличить радиус или сместить точку.';
@@ -365,7 +810,7 @@
       return;
     }
 
-    // 1. Сетка KPI
+    // 1. Сетка KPI с живыми формулами
     const kpiGrid = document.createElement('div');
     kpiGrid.className = 'area-kpi-grid';
 
@@ -380,7 +825,32 @@
         'Цена м² (новые ДДУ)',
         kpis.avg_new_m2 ? `${fmtInt(kpis.avg_new_m2)} ₽` : '—',
         priceSubParts.join(' · '),
-        true
+        {
+          accent: true,
+          key: 'price_new',
+          scope: 'area',
+          formulaSpec: () => {
+            if (!kpis.avg_new_m2 || !fm.demand_total_price || !fm.demand_total_area) {
+              return {
+                title: 'Цена м² (новые ДДУ)',
+                desc: 'Средневзвешенная цена м² новых жилых договоров в радиусе.',
+                formula: 'Нет свежих приростов ДДУ между отчётами ПД',
+              };
+            }
+            const metaParts = [];
+            if (fm.demand_period_label) metaParts.push(`Окно: ${fm.demand_period_label}`);
+            if (fm.recent_price_objects) metaParts.push(`медиана по ${fm.recent_price_objects} ЖК`);
+            if (fm.yoy_recent_m2 && fm.yoy_prev_m2) {
+              metaParts.push(`г/г: ${fmtInt(fm.yoy_recent_m2)} vs ${fmtInt(fm.yoy_prev_m2)} ₽/м²`);
+            }
+            return {
+              title: 'Цена м² (новые ДДУ)',
+              desc: `Сумма цен новых жилых сделок в локации за ${fm.demand_window_months || 'последние'} мес., делённая на их общую площадь.`,
+              formula: `${fmtPriceMln(fm.demand_total_price)} ÷ ${fmtNum(fm.demand_total_area, 1)} м² = ${fmtInt(kpis.avg_new_m2)} ₽/м²`,
+              meta: metaParts.join(' · '),
+            };
+          },
+        }
       )
     );
 
@@ -394,7 +864,20 @@
       makeKpiCard(
         'Разброс по ЖК / накопл.',
         rangeVal,
-        kpis.accumulated_m2 ? `накопл. ср. ${fmtInt(kpis.accumulated_m2)} ₽/м²` : ''
+        kpis.accumulated_m2 ? `накопл. ср. ${fmtInt(kpis.accumulated_m2)} ₽/м²` : '',
+        {
+          key: 'price_range',
+          scope: 'area',
+          formulaSpec: () => ({
+            title: 'Разброс по ЖК и накопленная цена',
+            desc: 'Сверху — минимум и максимум цены м² среди ЖК со сделками за 12 мес. Снизу — накопленная цена по всем ДДУ за всё время стройки.',
+            formula:
+              kpis.accumulated_m2 && fm.acc_total_price && fm.acc_total_area
+                ? `Накопл.: ${fmtPriceMln(fm.acc_total_price)} ÷ ${fmtNum(fm.acc_total_area, 1)} м² = ${fmtInt(kpis.accumulated_m2)} ₽/м²`
+                : 'Недостаточно данных по продажам в радиусе',
+            meta: `Активных ЖК в вилке: ${fm.recent_price_objects || 0} · Всего с ДДУ: ${kpis.objects_with_sales || 0}`,
+          }),
+        }
       )
     );
 
@@ -405,7 +888,24 @@
       makeKpiCard(
         'Спрос в локации',
         kpis.monthly_ddu != null ? `${fmtNum(kpis.monthly_ddu, 1)} ДДУ/мес.` : '—',
-        demandSubParts.join(' · ')
+        demandSubParts.join(' · '),
+        {
+          key: 'demand',
+          scope: 'area',
+          formulaSpec: () =>
+            kpis.monthly_ddu != null && fm.demand_total_ddu && fm.demand_window_months
+              ? {
+                  title: 'Темп спроса в локации',
+                  desc: 'Прирост заключённых жилых ДДУ за последние 6 мес., делённый на число месяцев в окне (пропуски ПД до 3 мес. делятся поровну).',
+                  formula: `${fmtNum(fm.demand_total_ddu, 1)} ДДУ ÷ ${fm.demand_window_months} мес. = ${fmtNum(kpis.monthly_ddu, 1)} ДДУ/мес.`,
+                  meta: `Период ${fm.demand_period_label}: ${fmtNum(fm.demand_total_area, 1)} м² на ${fmtPriceMln(fm.demand_total_price)}`,
+                }
+              : {
+                  title: 'Темп спроса в локации',
+                  desc: 'Считается по приросту ДДУ между последовательными декларациями объектов в радиусе.',
+                  formula: 'Нет свежих приростов ДДУ в выбранном радиусе',
+                },
+        }
       )
     );
 
@@ -413,7 +913,24 @@
       makeKpiCard(
         'Средний чек сделки',
         kpis.avg_deal_price ? fmtPriceMln(kpis.avg_deal_price) : '—',
-        kpis.avg_deal_area ? `ср. лот ${fmtNum(kpis.avg_deal_area, 1)} м²` : ''
+        kpis.avg_deal_area ? `ср. лот ${fmtNum(kpis.avg_deal_area, 1)} м²` : '',
+        {
+          key: 'avg_check',
+          scope: 'area',
+          formulaSpec: () =>
+            kpis.avg_deal_price && fm.demand_total_price && fm.demand_total_ddu
+              ? {
+                  title: 'Средний чек и площадь сделки',
+                  desc: 'Общая выручка и площадь новых жилых договоров за окно оценки, делённые на количество этих ДДУ.',
+                  formula: `${fmtPriceMln(fm.demand_total_price)} ÷ ${fmtNum(fm.demand_total_ddu, 1)} ДДУ = ${fmtPriceMln(kpis.avg_deal_price)}`,
+                  meta: `Средний лот: ${fmtNum(fm.demand_total_area, 1)} м² ÷ ${fmtNum(fm.demand_total_ddu, 1)} ДДУ = ${fmtNum(kpis.avg_deal_area, 1)} м²`,
+                }
+              : {
+                  title: 'Средний чек и площадь сделки',
+                  desc: 'Считается как отношение выручки новых жилых ДДУ к их числу.',
+                  formula: 'Нет данных о новых сделках в радиусе',
+                },
+        }
       )
     );
 
@@ -421,7 +938,17 @@
       makeKpiCard(
         'Объектов в радиусе',
         String(kpis.objects_total),
-        `строятся: ${kpis.objects_building ?? 0} · сданы: ${kpis.objects_ready ?? 0} · с ДДУ: ${kpis.objects_with_sales ?? 0}`
+        `строятся: ${kpis.objects_building ?? 0} · сданы: ${kpis.objects_ready ?? 0} · с ДДУ: ${kpis.objects_with_sales ?? 0}`,
+        {
+          key: 'objects_count',
+          scope: 'area',
+          formulaSpec: () => ({
+            title: 'Выборка новостроек в радиусе',
+            desc: 'Все объекты из базы ЕИСЖС, расстояние до которых от выбранной точки по формуле Хаверсина не превышает заданный радиус.',
+            formula: `Сданы (${kpis.objects_ready ?? 0}) + строятся (${kpis.objects_building ?? 0}) = ${kpis.objects_total} ЖК`,
+            meta: `Раздел 19.7 ПД (продажи) заполнен у ${kpis.objects_with_sales ?? 0} из ${kpis.objects_total} ЖК`,
+          }),
+        }
       )
     );
 
@@ -432,7 +959,24 @@
       makeKpiCard(
         'Распроданность',
         kpis.sell_through_pct != null ? `${fmtNum(kpis.sell_through_pct, 1)}%` : '—',
-        stockSubParts.join(' · ')
+        stockSubParts.join(' · '),
+        {
+          key: 'sell_through',
+          scope: 'area',
+          formulaSpec: () =>
+            kpis.sell_through_pct != null && fm.sell_through_sold && fm.sell_through_total
+              ? {
+                  title: 'Распроданность жилого фонда',
+                  desc: 'Отношение проданных жилых ДДУ к общему числу квартир в проектах (учитываются только ЖК, где есть и квартирография, и отчёты о продажах).',
+                  formula: `${fmtInt(fm.sell_through_sold)} ДДУ ÷ ${fmtInt(fm.sell_through_total)} кв. × 100% = ${fmtNum(kpis.sell_through_pct, 1)}%`,
+                  meta: `В расчёте ${fm.sell_through_objects} ЖК · Всего в квартирографии радиуса: ${fmtInt(kpis.total_lots)} кв.`,
+                }
+              : {
+                  title: 'Распроданность жилого фонда',
+                  desc: 'Требует одновременного наличия квартирографии и отчётов о продажах по ЖК.',
+                  formula: 'Недостаточно данных по квартирографии или ДДУ',
+                },
+        }
       )
     );
 
@@ -442,7 +986,20 @@
           makeKpiCard(
             'Нежилые (коммерция)',
             `${fmtInt(kpis.commercial_avg_m2)} ₽/м²`,
-            kpis.commercial_sold_count ? `продано ${fmtInt(kpis.commercial_sold_count)} ДДУ` : ''
+            kpis.commercial_sold_count ? `продано ${fmtInt(kpis.commercial_sold_count)} ДДУ` : '',
+            {
+              key: 'commercial',
+              scope: 'area',
+              formulaSpec: () => ({
+                title: 'Средняя цена коммерческих помещений',
+                desc: 'Суммарная выручка по проданным нежилым помещениям (офисы, ритейл) из последних деклараций ЖК, делённая на их площадь.',
+                formula:
+                  fm.comm_total_price && fm.comm_total_area
+                    ? `${fmtPriceMln(fm.comm_total_price)} ÷ ${fmtNum(fm.comm_total_area, 1)} м² = ${fmtInt(kpis.commercial_avg_m2)} ₽/м²`
+                    : `${fmtInt(kpis.commercial_avg_m2)} ₽/м²`,
+                meta: `По данным ${fm.comm_objects || 0} ЖК · Всего ${fmtInt(kpis.commercial_sold_count)} ДДУ`,
+              }),
+            }
           )
         );
       }
@@ -451,7 +1008,20 @@
           makeKpiCard(
             'Машино-места',
             fmtPriceMln(kpis.parking_avg_unit_price),
-            kpis.parking_sold_count ? `продано ${fmtInt(kpis.parking_sold_count)} шт.` : ''
+            kpis.parking_sold_count ? `продано ${fmtInt(kpis.parking_sold_count)} шт.` : '',
+            {
+              key: 'parking',
+              scope: 'area',
+              formulaSpec: () => ({
+                title: 'Средняя цена машино-места',
+                desc: 'Общая сумма проданных машино-мест из последних валидных деклараций ЖК, делённая на количество проданных мест.',
+                formula:
+                  fm.park_total_price && kpis.parking_sold_count
+                    ? `${fmtPriceMln(fm.park_total_price)} ÷ ${fmtInt(kpis.parking_sold_count)} шт. = ${fmtPriceMln(kpis.parking_avg_unit_price)}`
+                    : fmtPriceMln(kpis.parking_avg_unit_price),
+                meta: `По данным ${fm.park_objects || 0} ЖК`,
+              }),
+            }
           )
         );
       }
@@ -495,6 +1065,7 @@
     wrap.append(renderObjectsTable(data.objects_table || []));
 
     bodyEl.append(wrap);
+    FormulaPopover.syncScope('area', wrap);
   }
 
   async function loadObject(id, name) {
@@ -623,8 +1194,10 @@
     const list = document.getElementById('object-list');
     if (!list) return;
     list.addEventListener('click', (e) => {
+      if (e.target.closest('[data-formula-trigger]')) return;
       const card = e.target.closest('.object-card');
       if (!card) return;
+      FormulaPopover.close(true);
       const id = card.dataset.objectId;
       const name = card.querySelector('h3')?.textContent?.trim();
       loadObject(id, name);

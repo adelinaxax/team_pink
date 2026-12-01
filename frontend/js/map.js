@@ -19,8 +19,8 @@
   const objectLayerId = 'map-object-points';
   const clusterLayerId = 'map-object-clusters';
   const clusterCountLayerId = 'map-object-cluster-count';
-  const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
-  const accentDarkColor = getComputedStyle(document.documentElement).getPropertyValue('--accent-dark').trim();
+  let accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  let accentDarkColor = getComputedStyle(document.documentElement).getPropertyValue('--accent-dark').trim();
   const objectsById = new Map();
   let mapObjects = [];
   let analysisMarker = null;
@@ -417,10 +417,29 @@
     );
   }
 
+  function updateThemeColors() {
+    const styles = getComputedStyle(document.documentElement);
+    accentColor = styles.getPropertyValue('--accent').trim();
+    accentDarkColor = styles.getPropertyValue('--accent-dark').trim();
+
+    if (map.getLayer('analysis-radius-fill')) {
+      map.setPaintProperty('analysis-radius-fill', 'fill-color', accentColor);
+    }
+    if (map.getLayer('analysis-radius-outline')) {
+      map.setPaintProperty('analysis-radius-outline', 'line-color', accentDarkColor);
+    }
+    if (map.getLayer(clusterLayerId)) {
+      map.setPaintProperty(clusterLayerId, 'circle-color', accentDarkColor);
+    }
+    if (map.getLayer(objectLayerId)) updateObjectHighlight();
+  }
+
   function setHighlightedObject(id) {
     highlightedObjectId = id == null ? null : String(id);
     updateObjectHighlight();
   }
+
+  window.addEventListener('themechange', updateThemeColors);
 
   function featureAtPoint(event) {
     if (!objectsVisible || !map.getLayer(clusterLayerId) || !map.getLayer(objectLayerId)) return null;

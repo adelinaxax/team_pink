@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f1eef1" />
+    <script>
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem('kazan-map-theme') === 'blue' ? 'blue' : 'pink';
+      } catch (error) {
+        console.warn('Не удалось прочитать сохранённую цветовую тему:', error);
+      }
+    </script>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23d9367f'/%3E%3Cpath d='M20 7 7 18h4v15h8v-9h4v9h8V18h4L20 7Z' fill='white'/%3E%3C/svg%3E" />
     <title>Казань | Анализ новостроек</title>
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" />
@@ -43,6 +51,16 @@
 
       <section class="map-section" aria-label="Карта Казани">
         <div id="map" role="application" aria-label="Интерактивная карта Казани"></div>
+        <div class="theme-switch" role="group" aria-label="Цветовая тема">
+          <button type="button" class="theme-choice is-active" data-theme-choice="pink" aria-pressed="true">
+            <span class="theme-swatch theme-swatch-pink" aria-hidden="true"></span>
+            <span>Розовая</span>
+          </button>
+          <button type="button" class="theme-choice" data-theme-choice="blue" aria-pressed="false">
+            <span class="theme-swatch theme-swatch-blue" aria-hidden="true"></span>
+            <span>Синяя</span>
+          </button>
+        </div>
         <div id="map-loading" class="map-loading" role="status">Загружаем карту Казани…</div>
         <div id="map-message" class="map-message" role="status" hidden></div>
         <div class="basemap-control">
@@ -97,6 +115,7 @@
 
     <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
     <script src="js/config.js"></script>
+    <script src="js/theme.js"></script>
     <script src="js/api.js"></script>
     <script src="js/object-media.js"></script>
     <script src="js/map.js"></script>
