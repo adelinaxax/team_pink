@@ -22,6 +22,486 @@
   let currentPoint = null;
   let currentRadius = 1000;
   let areaReloadTimer = null;
+  let chartInstances = [];
+  let areaInventoryMode = 'count';
+  let lastRenderedObjectData = null;
+  let lastRenderedAreaData = null;
+
+  function getChartColors() {
+    const style = getComputedStyle(document.documentElement);
+    const accent = style.getPropertyValue('--accent').trim() || '#d81b60';
+    const accentRgb = style.getPropertyValue('--accent-rgb').trim() || '216 27 96';
+    const secondary = style.getPropertyValue('--chart-secondary').trim() || '#ef8aae';
+    return { accent, accentRgb, secondary };
+  }
+
+  function rgba(rgbTriplet, alpha) {
+    return `rgb(${rgbTriplet} / ${alpha})`;
+  }
+
+  function destroyAllCharts() {
+    chartInstances.forEach((chart) => {
+      try { chart.destroy(); } catch (_) { /* noop */ }
+    });
+    chartInstances = [];
+  }
+
+  function hasChartSeries(series) {
+    return Array.isArray(series) && series.some((v) => v != null && Number.isFinite(Number(v)));
+  }
+
+  function getOrCreateChartTooltip(chart) {
+    let el = chart.canvas.parentNode.querySelector('.chart-ext-tooltip');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'chart-ext-tooltip';
+      chart.canvas.parentNode.appendChild(el);
+    }
+    return el;
+  }
+
+  function setChartTooltip(el, title, rows) {
+    el.replaceChildren();
+    const t = document.createElement('div');
+    t.className = 'chart-tt-title';
+    t.textContent = title || '';
+    el.appendChild(t);
+    rows.forEach((r) => {
+      const row = document.createElement('div');
+      row.className = 'chart-tt-row' + (r.accent ? ' is-accent' : '') + (r.muted ? ' is-muted' : '');
+      const l = document.createElement('span');
+      l.textContent = r.label || '';
+      const v = document.createElement('strong');
+      v.textContent = r.value || '';
+      row.append(l, v);
+      el.appendChild(row);
+    });
+  }
+
+  function positionChartTooltip(chart, tooltipModel, el) {
+    if (!tooltipModel || tooltipModel.opacity === 0) {
+      el.classList.remove('is-visible');
+      return;
+    }
+    const parent = chart.canvas.parentNode;
+    const { offsetLeft: left, offsetTop: top } = chart.canvas;
+    el.classList.add('is-visible');
+    let x = left + tooltipModel.caretX + 14;
+    let y = top + tooltipModel.caretY - 12;
+    const w = el.offsetWidth || 220;
+    const h = el.offsetHeight || 80;
+    if (x + w > parent.clientWidth - 8) x = left + tooltipModel.caretX - w - 14;
+    if (y + h > parent.clientHeight - 8) y = parent.clientHeight - h - 8;
+    if (y < 8) y = 8;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+  }
+
+  const crosshairPlugin = {
+    id: 'pinkCrosshair',
+    afterDraw(chart, _args, opts) {
+      if (!opts || !opts.enabled) return;
+      const active = chart.getActiveElements();
+      if (!active || !active.length) return;
+      const { ctx, chartArea } = chart;
+      const x = active[0].element.x;
+      const { accentRgb } = getChartColors();
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = rgba(accentRgb, 0.35);
+      ctx.lineWidth = 1;
+      ctx.moveTo(x, chartArea.top);
+      ctx.lineTo(x, chartArea.bottom);
+      ctx.stroke();
+      ctx.restore();
+    },
+  };
+
+  const horizontalTrackPlugin = {
+    id: 'pinkHorizontalTrack',
+    beforeDatasetsDraw(chart, _args, opts) {
+      if (!opts || !opts.enabled) return;
+      const meta = chart.getDatasetMeta(0);
+      if (!meta || !meta.data) return;
+      const { ctx, chartArea } = chart;
+      ctx.save();
+      ctx.fillStyle = opts.color || '#edf2f7';
+      meta.data.forEach((bar) => {
+        const h = bar.height;
+        const y = bar.y - h / 2;
+        const x = chartArea.left;
+        const w = chartArea.right - chartArea.left;
+        const radius = Math.min(7, h / 2);
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, radius);
+        ctx.fill();
+      });
+      ctx.restore();
+    },
+  };
+
+  if (window.Chart && !window.Chart.registry.plugins.get('pinkCrosshair')) {
+    window.Chart.register(crosshairPlugin, horizontalTrackPlugin);
+  }
+
+  function createChartCanvas(container, heightClass) {
+    const wrap = document.createElement('div');
+    wrap.className = `chart-canvas-wrap ${heightClass || ''}`.trim();
+    const canvas = document.createElement('canvas');
+    wrap.append(canvas);
+    container.append(wrap);
+    return canvas;
+  }
+
+  function renderChartEmpty(container, message) {
+    const empty = document.createElement('p');
+    empty.className = 'muted chart-empty';
+    empty.textContent = message || 'Нет данных';
+    container.append(empty);
+  }
+
+  function fmtChartPct(value) {
+    const sign = value > 0 ? '+' : '';
+    return `${sign}${fmtNum(value, 1)}%`;
+  }
+
+  function buildPriceDynamicsChart(canvas, data) {
+    const labels = Array.isArray(data?.labels) ? data.labels : [];
+    const cumulative = Array.isArray(data?.cumulative) ? data.cumulative : [];
+    const newDdu = Array.isArray(data?.new_ddu) ? data.new_ddu : [];
+    if (!labels.length || (!hasChartSeries(cumulative) && !hasChartSeries(newDdu))) return null;
+    const { accent, accentRgb, secondary } = getChartColors();
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createLinearGradient(0, 0, 0, canvas.parentNode.clientHeight || 320);
+    gradient.addColorStop(0, rgba(accentRgb, 0.22));
+    gradient.addColorStop(1, rgba(accentRgb, 0));
+
+    const chart = new window.Chart(canvas, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: 'Накопленная',
+            data: cumulative,
+            borderColor: accent,
+            backgroundColor: gradient,
+            fill: true,
+            tension: 0.28,
+            borderWidth: 2.5,
+            pointRadius: 0,
+            pointHoverRadius: 5,
+            pointHoverBackgroundColor: accent,
+            pointHoverBorderColor: '#fff',
+            pointHoverBorderWidth: 2,
+          },
+          {
+            label: 'Новые ДДУ',
+            data: newDdu,
+            borderColor: secondary,
+            backgroundColor: 'transparent',
+            fill: false,
+            tension: 0.28,
+            borderWidth: 2,
+            borderDash: [6, 4],
+            spanGaps: true,
+            pointRadius: 0,
+            pointHoverRadius: 5,
+            pointHoverBackgroundColor: secondary,
+            pointHoverBorderColor: '#fff',
+            pointHoverBorderWidth: 2,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 350 },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: false,
+            external: ({ chart: c, tooltip }) => {
+              const el = getOrCreateChartTooltip(c);
+              if (tooltip.opacity === 0) { el.classList.remove('is-visible'); return; }
+              const i = tooltip.dataPoints?.[0]?.dataIndex ?? 0;
+              const cum = cumulative[i];
+              const neu = newDdu[i];
+              const rows = [
+                { label: 'Накопленная', value: cum != null ? `${fmtInt(cum)} ₽/м²` : '—', accent: true },
+                { label: 'Новые ДДУ', value: neu != null ? `${fmtInt(neu)} ₽/м²` : '—' },
+              ];
+              if (cum != null && neu != null && Number(cum) !== 0) {
+                rows.push({ label: 'Разница', value: fmtChartPct(((neu - cum) / cum) * 100), muted: true });
+              }
+              setChartTooltip(el, labels[i], rows);
+              positionChartTooltip(c, tooltip, el);
+            },
+          },
+          pinkCrosshair: { enabled: true },
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#64748b', maxTicksLimit: 8, font: { size: 11 } } },
+          y: { grid: { color: '#e8edf3' }, ticks: { color: '#64748b', callback: (v) => `${Math.round(Number(v) / 1000)}к` } },
+        },
+      },
+    });
+    const legend = document.createElement('div');
+    legend.className = 'chart-custom-legend';
+    const legendItems = [
+      { label: 'Накопленная', color: accent, index: 0 },
+      { label: 'Новые ДДУ', color: secondary, index: 1 },
+    ];
+    legendItems.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chart-legend-item';
+      btn.dataset.index = String(item.index);
+
+      const dot = document.createElement('span');
+      dot.className = 'chart-legend-dot';
+      dot.style.setProperty('--dot-color', item.color);
+
+      const text = document.createElement('span');
+      text.className = 'chart-legend-text';
+      text.textContent = item.label;
+
+      btn.append(dot, text);
+      btn.addEventListener('click', () => {
+        const visible = chart.isDatasetVisible(item.index);
+        chart.setDatasetVisibility(item.index, !visible);
+        chart.update();
+        btn.classList.toggle('is-off', visible);
+      });
+      legend.append(btn);
+    });
+
+    const wrap = canvas.parentNode;
+    if (wrap && wrap.parentNode) {
+      wrap.parentNode.insertBefore(legend, wrap);
+    }
+
+    chartInstances.push(chart);
+    return chart;
+  }
+
+  function buildSalesVolumeChart(canvas, data) {
+    const labels = Array.isArray(data?.labels) ? data.labels : [];
+    const ddu = Array.isArray(data?.ddu) ? data.ddu : [];
+    const areaM2 = Array.isArray(data?.area_m2) ? data.area_m2 : [];
+    const revenueMln = Array.isArray(data?.revenue_mln) ? data.revenue_mln : [];
+    if (!labels.length || !hasChartSeries(ddu)) return null;
+    const { accent, accentRgb } = getChartColors();
+    let activeIndex = null;
+
+    const chart = new window.Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: 'ДДУ / мес.',
+          data: ddu,
+          borderRadius: 8,
+          borderSkipped: false,
+          backgroundColor: (c) => {
+            if (activeIndex == null) return rgba(accentRgb, 0.82);
+            return c.dataIndex === activeIndex ? accent : rgba(accentRgb, 0.6);
+          },
+          hoverBackgroundColor: accent,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 350 },
+        onHover: (_evt, elements) => {
+          const next = elements.length ? elements[0].index : null;
+          if (next !== activeIndex) {
+            activeIndex = next;
+            chart.update('none');
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: false,
+            external: ({ chart: c, tooltip }) => {
+              const el = getOrCreateChartTooltip(c);
+              if (tooltip.opacity === 0) { el.classList.remove('is-visible'); return; }
+              const i = tooltip.dataPoints?.[0]?.dataIndex ?? 0;
+              setChartTooltip(el, labels[i], [
+                { label: 'ДДУ', value: `${fmtNum(ddu[i] ?? 0, 1)} шт.`, accent: true },
+                { label: 'Площадь', value: `${fmtInt(areaM2[i] ?? 0)} м²` },
+                { label: 'Оборот', value: `${fmtNum(revenueMln[i] ?? 0, 2)} млн ₽` },
+              ]);
+              positionChartTooltip(c, tooltip, el);
+            },
+          },
+          pinkCrosshair: { enabled: true },
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#64748b', maxTicksLimit: 10, font: { size: 11 } } },
+          y: { beginAtZero: true, grid: { color: '#e8edf3' }, ticks: { color: '#64748b' } },
+        },
+      },
+    });
+    canvas.addEventListener('mouseleave', () => {
+      if (activeIndex != null) {
+        activeIndex = null;
+        chart.update('none');
+      }
+    });
+    chartInstances.push(chart);
+    return chart;
+  }
+
+  function buildRoomPricesChart(canvas, data) {
+    const labels = Array.isArray(data?.labels) ? data.labels : [];
+    const prices = Array.isArray(data?.prices) ? data.prices : [];
+    const avgAreas = Array.isArray(data?.avg_areas) ? data.avg_areas : [];
+    if (!labels.length || !hasChartSeries(prices)) return null;
+    const { accent, accentRgb } = getChartColors();
+    let activeIndex = null;
+
+    const chart = new window.Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          data: prices,
+          borderRadius: 7,
+          borderSkipped: false,
+          barThickness: 34,
+          backgroundColor: (c) => (activeIndex == null || c.dataIndex === activeIndex ? accent : rgba(accentRgb, 0.6)),
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 350 },
+        onHover: (_e, elements) => {
+          const next = elements.length ? elements[0].index : null;
+          if (next !== activeIndex) {
+            activeIndex = next;
+            chart.update('none');
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: false,
+            external: ({ chart: c, tooltip }) => {
+              const el = getOrCreateChartTooltip(c);
+              if (tooltip.opacity === 0) { el.classList.remove('is-visible'); return; }
+              const i = tooltip.dataPoints?.[0]?.dataIndex ?? 0;
+              const price = prices[i];
+              const area = avgAreas[i];
+              const rows = [{ label: 'Цена м²', value: `${fmtInt(price ?? 0)} ₽/м²`, accent: true }];
+              if (area != null) {
+                rows.push({ label: 'Ср. площадь', value: `${fmtNum(area, 1)} м²` });
+                if (price != null) rows.push({ label: 'Стоимость кв.', value: `≈ ${fmtInt(price * area)} ₽`, muted: true });
+              }
+              setChartTooltip(el, labels[i], rows);
+              positionChartTooltip(c, tooltip, el);
+            },
+          },
+          pinkHorizontalTrack: { enabled: true, color: '#edf2f7' },
+        },
+        scales: {
+          x: { beginAtZero: true, grid: { color: '#e8edf3' }, ticks: { color: '#64748b', callback: (v) => `${Math.round(Number(v) / 1000)}к` } },
+          y: { grid: { display: false }, ticks: { color: '#334155', font: { size: 12, weight: '500' } } },
+        },
+      },
+    });
+    canvas.addEventListener('mouseleave', () => {
+      if (activeIndex != null) {
+        activeIndex = null;
+        chart.update('none');
+      }
+    });
+    chartInstances.push(chart);
+    return chart;
+  }
+
+  function buildLotStructureChart(canvas, data, mode) {
+    const labels = Array.isArray(data?.labels) ? data.labels : [];
+    const counts = Array.isArray(data?.counts) ? data.counts : [];
+    const areas = Array.isArray(data?.areas) ? data.areas : [];
+    const values = mode === 'area' ? areas : counts;
+    if (!labels.length || !hasChartSeries(values)) return null;
+    const { accent, accentRgb } = getChartColors();
+    let activeIndex = null;
+    const totalCount = counts.reduce((a, b) => a + (Number(b) || 0), 0) || 1;
+    const totalArea = areas.reduce((a, b) => a + (Number(b) || 0), 0) || 1;
+
+    const chart = new window.Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          data: values,
+          borderRadius: 7,
+          borderSkipped: false,
+          barThickness: 34,
+          backgroundColor: (c) => (activeIndex == null || c.dataIndex === activeIndex ? accent : rgba(accentRgb, 0.6)),
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 350 },
+        onHover: (_e, elements) => {
+          const next = elements.length ? elements[0].index : null;
+          if (next !== activeIndex) {
+            activeIndex = next;
+            chart.update('none');
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: false,
+            external: ({ chart: c, tooltip }) => {
+              const el = getOrCreateChartTooltip(c);
+              if (tooltip.opacity === 0) { el.classList.remove('is-visible'); return; }
+              const i = tooltip.dataPoints?.[0]?.dataIndex ?? 0;
+              const count = Number(counts[i] || 0);
+              const area = Number(areas[i] || 0);
+              setChartTooltip(el, labels[i], [
+                { label: 'Квартир', value: `${fmtInt(count)} шт. (${fmtNum((count / totalCount) * 100, 1)}%)`, accent: mode === 'count' },
+                { label: 'Площадь', value: `${fmtInt(area)} м² (${fmtNum((area / totalArea) * 100, 1)}%)`, accent: mode === 'area' },
+              ]);
+              positionChartTooltip(c, tooltip, el);
+            },
+          },
+          pinkHorizontalTrack: { enabled: true, color: '#edf2f7' },
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            grid: { color: '#e8edf3' },
+            ticks: {
+              color: '#64748b',
+              callback: (v) => (mode === 'area' ? `${fmtInt(v)} м²` : fmtInt(v)),
+            },
+          },
+          y: { grid: { display: false }, ticks: { color: '#334155', font: { size: 12, weight: '500' } } },
+        },
+      },
+    });
+    canvas.addEventListener('mouseleave', () => {
+      if (activeIndex != null) {
+        activeIndex = null;
+        chart.update('none');
+      }
+    });
+    chartInstances.push(chart);
+    return chart;
+  }
 
   function fmtInt(value) {
     if (value == null || !Number.isFinite(Number(value))) return '—';
@@ -457,12 +937,14 @@
   }
 
   function clearDynamicContent() {
+    destroyAllCharts();
     bodyEl.querySelectorAll('.object-stats-content').forEach((el) => el.remove());
   }
 
   function hide() {
     if (!overlay) return;
     FormulaPopover.close(true);
+    destroyAllCharts();
     overlay.hidden = true;
     overlay.classList.remove('is-area-mode');
     currentMode = null;
@@ -532,6 +1014,8 @@
     if (data.object?.name) titleEl.textContent = data.object.name;
     loadingEl.hidden = true;
     errorEl.hidden = true;
+    lastRenderedObjectData = data;
+    lastRenderedAreaData = null;
 
     const wrap = document.createElement('div');
     wrap.className = 'object-stats-content';
@@ -628,17 +1112,47 @@
       wrap.append(strip);
     }
 
+    const chartData = data.chart_data || {};
+
     const price = document.createElement('section');
     price.className = 'object-stats-chart';
-    price.innerHTML =
-      '<div class="chart-heading" role="heading" aria-level="3">Цена м² по месяцам</div>' +
-      (data.price_svg || '<p class="muted">Нет данных</p>');
+    const priceHead = document.createElement('div');
+    priceHead.className = 'chart-heading';
+    priceHead.setAttribute('role', 'heading');
+    priceHead.setAttribute('aria-level', '3');
+    priceHead.textContent = 'Цена м² по месяцам';
+    price.append(priceHead);
+    if (window.Chart && chartData.price_dynamics) {
+      const canvas = createChartCanvas(price, 'chart-canvas-line');
+      const chart = buildPriceDynamicsChart(canvas, chartData.price_dynamics);
+      if (!chart) { canvas.parentNode.remove(); renderChartEmpty(price, 'Нет данных о продажах'); }
+    } else if (data.price_svg) {
+      const legacy = document.createElement('div');
+      legacy.innerHTML = data.price_svg;
+      price.append(...legacy.childNodes);
+    } else {
+      renderChartEmpty(price, 'Нет данных о продажах');
+    }
 
     const rooms = document.createElement('section');
     rooms.className = 'object-stats-chart';
-    rooms.innerHTML =
-      '<div class="chart-heading" role="heading" aria-level="3">Цена м² по типу квартиры</div>' +
-      (data.rooms_svg || '<p class="muted">Нет данных для расчёта</p>');
+    const roomsHead = document.createElement('div');
+    roomsHead.className = 'chart-heading';
+    roomsHead.setAttribute('role', 'heading');
+    roomsHead.setAttribute('aria-level', '3');
+    roomsHead.textContent = 'Цена м² по типу квартиры';
+    rooms.append(roomsHead);
+    if (window.Chart && chartData.room_prices) {
+      const canvas = createChartCanvas(rooms, 'chart-canvas-hbar');
+      const chart = buildRoomPricesChart(canvas, chartData.room_prices);
+      if (!chart) { canvas.parentNode.remove(); renderChartEmpty(rooms, 'Нет данных для расчёта'); }
+    } else if (data.rooms_svg) {
+      const legacy = document.createElement('div');
+      legacy.innerHTML = data.rooms_svg;
+      rooms.append(...legacy.childNodes);
+    } else {
+      renderChartEmpty(rooms, 'Нет данных для расчёта');
+    }
 
     wrap.append(price, rooms);
     bodyEl.append(wrap);
@@ -792,6 +1306,8 @@
   function renderAreaStats(data) {
     loadingEl.hidden = true;
     errorEl.hidden = true;
+    lastRenderedAreaData = data;
+    lastRenderedObjectData = null;
 
     const rLabel = fmtRadius(data.area?.radius ?? currentRadius);
     titleEl.textContent = `Аналитика в радиусе ${rLabel}`;
@@ -1049,18 +1565,140 @@
     }
 
     // 3. Графики
-    const charts = [
-      ['Динамика цены м² в локации', data.price_svg],
-      ['Объём продаж (ДДУ по месяцам)', data.demand_svg],
-      ['Оценка цены м² по комнатности', data.rooms_svg],
-      ['Квартирография (структура предложения)', data.inventory_svg],
-    ];
-    charts.forEach(([title, svgHtml]) => {
+    const chartData = data.chart_data || {};
+
+    function appendChartSection(title, builder, svgFallback, emptyMessage, options = {}) {
       const sec = document.createElement('section');
       sec.className = 'object-stats-chart';
-      sec.innerHTML = `<div class="chart-heading" role="heading" aria-level="3">${title}</div>` +
-        (svgHtml || '<p class="muted">Нет данных</p>');
+      const head = document.createElement('div');
+      head.className = 'chart-heading';
+      head.setAttribute('role', 'heading');
+      head.setAttribute('aria-level', '3');
+
+      if (options.toggle) {
+        head.classList.add('chart-heading-with-toggle');
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = title;
+        head.append(titleSpan, options.toggle);
+      } else {
+        head.textContent = title;
+      }
+      sec.append(head);
+
+      const body = document.createElement('div');
+      body.className = 'chart-section-body';
+      sec.append(body);
+
+      if (window.Chart && builder) {
+        builder(body);
+        if (!body.querySelector('canvas') && !body.querySelector('.muted')) {
+          renderChartEmpty(body, emptyMessage);
+        }
+      } else if (svgFallback) {
+        const legacy = document.createElement('div');
+        legacy.innerHTML = svgFallback;
+        body.append(...legacy.childNodes);
+      } else {
+        renderChartEmpty(body, emptyMessage);
+      }
       wrap.append(sec);
+      return { sec, body };
+    }
+
+    appendChartSection(
+      'Динамика цены м² в локации',
+      (body) => {
+        const canvas = createChartCanvas(body, 'chart-canvas-line');
+        const chart = buildPriceDynamicsChart(canvas, chartData.price_dynamics);
+        if (!chart) { canvas.parentNode.remove(); renderChartEmpty(body, 'Нет данных о продажах'); }
+      },
+      data.price_svg,
+      'Нет данных о продажах'
+    );
+
+    appendChartSection(
+      'Объём продаж (ДДУ по месяцам)',
+      (body) => {
+        const canvas = createChartCanvas(body, 'chart-canvas-bar');
+        const chart = buildSalesVolumeChart(canvas, chartData.sales_volume);
+        if (!chart) { canvas.parentNode.remove(); renderChartEmpty(body, 'Нет данных по объёму сделок'); }
+      },
+      data.demand_svg,
+      'Нет данных по объёму сделок'
+    );
+
+    appendChartSection(
+      'Оценка цены м² по комнатности',
+      (body) => {
+        const canvas = createChartCanvas(body, 'chart-canvas-hbar');
+        const chart = buildRoomPricesChart(canvas, chartData.room_prices);
+        if (!chart) { canvas.parentNode.remove(); renderChartEmpty(body, 'Недостаточно данных для оценки ₽/м² по комнатности'); }
+      },
+      data.rooms_svg,
+      'Недостаточно данных для оценки ₽/м² по комнатности'
+    );
+
+    const invToggle = document.createElement('div');
+    invToggle.className = 'chart-mode-toggle';
+    const invCountBtn = document.createElement('button');
+    invCountBtn.type = 'button';
+    invCountBtn.className = 'chart-mode-btn' + (areaInventoryMode === 'count' ? ' is-active' : '');
+    invCountBtn.textContent = 'Квартиры (шт / %)';
+    const invAreaBtn = document.createElement('button');
+    invAreaBtn.type = 'button';
+    invAreaBtn.className = 'chart-mode-btn' + (areaInventoryMode === 'area' ? ' is-active' : '');
+    invAreaBtn.textContent = 'Площадь (м² / %)';
+    invToggle.append(invCountBtn, invAreaBtn);
+
+    const invSection = appendChartSection(
+      'Квартирография (структура предложения)',
+      (body) => {
+        const canvas = createChartCanvas(body, 'chart-canvas-hbar');
+        const chart = buildLotStructureChart(canvas, chartData.lot_structure, areaInventoryMode);
+        if (!chart) { canvas.parentNode.remove(); renderChartEmpty(body, 'Нет данных по квартирографии'); }
+      },
+      data.inventory_svg,
+      'Нет данных по квартирографии',
+      { toggle: invToggle }
+    );
+
+    function rebuildInventoryChart() {
+      const body = invSection.body;
+      body.querySelectorAll('.chart-canvas-wrap, .chart-empty').forEach((el) => el.remove());
+      // destroy only chart instances whose canvas was inside body
+      chartInstances = chartInstances.filter((ch) => {
+        if (body.contains(ch.canvas)) {
+          try { ch.destroy(); } catch (_) { /* noop */ }
+          return false;
+        }
+        return true;
+      });
+      if (window.Chart && chartData.lot_structure) {
+        const canvas = createChartCanvas(body, 'chart-canvas-hbar');
+        const chart = buildLotStructureChart(canvas, chartData.lot_structure, areaInventoryMode);
+        if (!chart) { canvas.parentNode.remove(); renderChartEmpty(body, 'Нет данных по квартирографии'); }
+      } else if (data.inventory_svg) {
+        const legacy = document.createElement('div');
+        legacy.innerHTML = data.inventory_svg;
+        body.append(...legacy.childNodes);
+      } else {
+        renderChartEmpty(body, 'Нет данных по квартирографии');
+      }
+    }
+
+    invCountBtn.addEventListener('click', () => {
+      if (areaInventoryMode === 'count') return;
+      areaInventoryMode = 'count';
+      invCountBtn.classList.add('is-active');
+      invAreaBtn.classList.remove('is-active');
+      rebuildInventoryChart();
+    });
+    invAreaBtn.addEventListener('click', () => {
+      if (areaInventoryMode === 'area') return;
+      areaInventoryMode = 'area';
+      invAreaBtn.classList.add('is-active');
+      invCountBtn.classList.remove('is-active');
+      rebuildInventoryChart();
     });
 
     // 4. Таблица ЖК
@@ -1131,6 +1769,17 @@
       String(Boolean(currentMode === 'area' && overlay && !overlay.hidden))
     );
   }
+
+  window.addEventListener('themechange', () => {
+    if (!overlay || overlay.hidden) return;
+    if (currentMode === 'object' && lastRenderedObjectData) {
+      clearDynamicContent();
+      renderObjectCharts(lastRenderedObjectData);
+    } else if (currentMode === 'area' && lastRenderedAreaData) {
+      clearDynamicContent();
+      renderAreaStats(lastRenderedAreaData);
+    }
+  });
 
   // События карты и панели
   window.addEventListener('analysispointchange', (event) => {

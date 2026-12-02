@@ -1054,6 +1054,45 @@ def _build_area_analytics(
         "park_objects": park_objects or None,
     }
 
+    room_labels = []
+    room_prices_list = []
+    room_avg_areas = []
+    for r in sorted(area_rooms_prices.keys()):
+        room_labels.append(f"{r}-комн.")
+        room_prices_list.append(round(area_rooms_prices[r]))
+        areas_all = []
+        for obj_lots in lots_by_obj.values():
+            areas_all.extend(obj_lots.get(r, []))
+        room_avg_areas.append(round(sum(areas_all) / len(areas_all), 1) if areas_all else None)
+
+    inv_labels = list(labeled_inventory.keys())
+    inv_counts = [int(item["count"]) for item in labeled_inventory.values()]
+    inv_areas = [round(item["area_sum"], 1) for item in labeled_inventory.values()]
+
+    chart_data = {
+        "price_dynamics": {
+            "labels": [_month_label(p["date"]) for p in area_points],
+            "cumulative": [round(p["m2"]) for p in area_points],
+            "new_ddu": [round(p["new_m2"]) if p["new_m2"] is not None else None for p in area_points],
+        },
+        "sales_volume": {
+            "labels": [_month_label(p["date"]) for p in demand_points],
+            "ddu": [round(p["ddu"], 1) for p in demand_points],
+            "area_m2": [round(p["area"], 1) for p in demand_points],
+            "revenue_mln": [round(p["price"] / 1_000_000, 2) for p in demand_points],
+        },
+        "room_prices": {
+            "labels": room_labels,
+            "prices": room_prices_list,
+            "avg_areas": room_avg_areas,
+        },
+        "lot_structure": {
+            "labels": inv_labels,
+            "counts": inv_counts,
+            "areas": inv_areas,
+        },
+    }
+
     return {
         "area": {
             "lat": round(lat, 5),
@@ -1069,6 +1108,7 @@ def _build_area_analytics(
         "rooms_svg": _svg_rooms(area_rooms_prices, rooms_note),
         "inventory_svg": _svg_inventory(labeled_inventory),
         "objects_table": objects_table,
+        "chart_data": chart_data,
     }
 
 
@@ -1126,6 +1166,69 @@ async def object_price_stats(
 
     result = await asyncio.to_thread(_analyze_single_object, sales_list, areas_by_rooms)
 
+    points = result["points"]
+    monthly_deltas = result["monthly_deltas"]
+    monthly_sales: dict[str, dict[str, Any]] = {}
+    for d_info in monthly_deltas:
+        m_diff = d_info["m_diff"]
+        if 1 <= m_diff <= 3:
+            end_month = date(d_info["date"].year, d_info["date"].month, 1)
+            for shift in range(m_diff):
+                m_date = _shift_month(end_month, -shift)
+                ym = m_date.strftime("%Y-%m")
+                if ym not in monthly_sales:
+                    monthly_sales[ym] = {"date": m_date, "ddu": 0.0, "area": 0.0, "price": 0.0}
+                monthly_sales[ym]["ddu"] += d_info["monthly_ddu"]
+                monthly_sales[ym]["area"] += d_info["monthly_area"]
+                monthly_sales[ym]["price"] += d_info["monthly_price"]
+
+    sales_points = [monthly_sales[ym] for ym in sorted(monthly_sales.keys()) if monthly_sales[ym]["ddu"] > 0]
+
+    room_prices = result["prices_by_rooms"]
+    room_labels = [f"{r}-комн." for r in sorted(room_prices.keys())]
+    room_price_values = [round(room_prices[r]) for r in sorted(room_prices.keys())]
+    room_avg_areas = []
+    for r in sorted(room_prices.keys()):
+        vals = areas_by_rooms.get(r, [])
+        room_avg_areas.append(round(sum(vals) / len(vals), 1) if vals else None)
+
+    inv_labels = []
+    inv_counts = []
+    inv_areas = []
+    inv_buckets: dict[int, dict[str, float]] = defaultdict(lambda: {"count": 0.0, "area_sum": 0.0})
+    for r, vals in areas_by_rooms.items():
+        bucket_key = r if r <= 3 else 4
+        inv_buckets[bucket_key]["count"] += len(vals)
+        inv_buckets[bucket_key]["area_sum"] += sum(vals)
+    for k in sorted(inv_buckets):
+        inv_labels.append("4+-комн." if k >= 4 else f"{k}-комн.")
+        inv_counts.append(int(inv_buckets[k]["count"]))
+        inv_areas.append(round(inv_buckets[k]["area_sum"], 1))
+
+    chart_data = {
+        "price_dynamics": {
+            "labels": [_month_label(p["date"]) for p in points],
+            "cumulative": [round(p["m2"]) for p in points],
+            "new_ddu": [round(p["new_m2"]) if p.get("new_m2") is not None else None for p in points],
+        },
+        "sales_volume": {
+            "labels": [_month_label(p["date"]) for p in sales_points],
+            "ddu": [round(p["ddu"], 1) for p in sales_points],
+            "area_m2": [round(p["area"], 1) for p in sales_points],
+            "revenue_mln": [round(p["price"] / 1_000_000, 2) for p in sales_points],
+        },
+        "room_prices": {
+            "labels": room_labels,
+            "prices": room_price_values,
+            "avg_areas": room_avg_areas,
+        },
+        "lot_structure": {
+            "labels": inv_labels,
+            "counts": inv_counts,
+            "areas": inv_areas,
+        },
+    }
+
     return {
         "object": {
             "id": object_row.id,
@@ -1138,6 +1241,7 @@ async def object_price_stats(
             result["prices_by_rooms"],
             areas_by_rooms=areas_by_rooms,
         ),
+        "chart_data": chart_data,
     }
 
 

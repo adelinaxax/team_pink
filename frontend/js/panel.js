@@ -40,6 +40,13 @@
     return value >= 1000 ? `${(value / 1000).toLocaleString('ru-RU')} км` : `${value} м`;
   }
 
+  function updateRadiusSliderProgress() {
+    const index = Number(slider.value);
+    const maxIndex = Number(slider.max);
+    const progress = maxIndex > 0 ? (index / maxIndex) * 100 : 0;
+    slider.style.setProperty('--range-progress', `${progress}%`);
+  }
+
   function pluralizeObjects(value) {
     const lastTwo = value % 100;
     if (lastTwo >= 11 && lastTwo <= 14) return 'объектов';
@@ -55,6 +62,7 @@
 
   function emitRadius() {
     radius = RADIUS_STOPS[Number(slider.value)] ?? 1000;
+    updateRadiusSliderProgress();
     const label = formatRadius(radius);
     radiusValue.value = label;
     radiusValue.textContent = label;
