@@ -408,7 +408,11 @@ def _svg_demand(points: list[dict]) -> str:
     )
 
 
-def _svg_rooms(prices: dict[int, float], note: str = "") -> str:
+def _svg_rooms(
+    prices: dict[int, float],
+    note: str = "",
+    areas_by_rooms: dict[int, list[float]] | None = None,
+) -> str:
     prices = {
         rooms: price
         for rooms, price in prices.items()
@@ -424,14 +428,33 @@ def _svg_rooms(prices: dict[int, float], note: str = "") -> str:
     for index, (rooms, price) in enumerate(sorted(prices.items())):
         y = index * (bar_height + gap) + 10
         bar_width = max(6.0, price / max_price * (width - left - right))
-        parts.append(
-            f'<text x="{left-12}" y="{y+bar_height/2+5}" font-size="13" '
-            f'text-anchor="end" fill="#1a202c">{rooms}-комн.</text>'
+        area_values = (areas_by_rooms or {}).get(rooms, [])
+        if area_values:
+            min_value = min(area_values)
+            max_value = max(area_values)
+            min_area = f"{min_value:.1f}".replace(".", ",")
+            max_area = f"{max_value:.1f}".replace(".", ",")
+            area_range = (
+                f"{min_area} м²" if min_value == max_value else f"{min_area}–{max_area} м²"
+            )
+            room_label = (
+                f'<text x="{left-12}" y="{y+bar_height/2-2}" font-size="13" '
+                f'text-anchor="end" fill="#1a202c">{rooms}-комн.</text>'
+                f'<text x="{left-12}" y="{y+bar_height/2+13}" font-size="10.5" '
+                f'text-anchor="end" fill="#64748b">{area_range}</text>'
+            )
+        else:
+            room_label = (
+                f'<text x="{left-12}" y="{y+bar_height/2+5}" font-size="13" '
+                f'text-anchor="end" fill="#1a202c">{rooms}-комн.</text>'
+            )
+        bar_and_price = (
             f'<rect x="{left}" y="{y}" width="{bar_width:.0f}" height="{bar_height}" '
             'fill="#d81b60" rx="5"/>'
             f'<text x="{left+bar_width+10:.0f}" y="{y+bar_height/2+5}" '
             f'font-size="13" fill="#1a202c">≈ {_fmt_int(price)} ₽/м²</text>'
         )
+        parts.append(room_label + bar_and_price)
     prefix = f'<div class="legend"><span>{note}</span><span class="axis-note">₽/м²</span></div>' if note else ""
     return prefix + (
         f'<svg viewBox="0 0 {width} {height}" width="100%" '
@@ -461,7 +484,7 @@ def _svg_inventory(room_buckets: dict[str, dict[str, float]]) -> str:
             f'<text x="{left-12}" y="{y+bar_height/2+5}" font-size="13" '
             f'text-anchor="end" fill="#1a202c">{label}</text>'
             f'<rect x="{left}" y="{y}" width="{bar_width:.0f}" height="{bar_height}" '
-            'fill="#ef8aae" rx="5"/>'
+            'fill="#d81b60" rx="5"/>'
             f'<text x="{left+bar_width+10:.0f}" y="{y+bar_height/2+5}" '
             f'font-size="12.5" fill="#1a202c">{pct:.1f}% · {_fmt_int(cnt)} кв. (ср. {avg_area:.1f} м²)</text>'
         )
@@ -1111,7 +1134,10 @@ async def object_price_stats(
         },
         "summary": result["summary"],
         "price_svg": _svg_months(result["points"], "₽/м²"),
-        "rooms_svg": _svg_rooms(result["prices_by_rooms"]),
+        "rooms_svg": _svg_rooms(
+            result["prices_by_rooms"],
+            areas_by_rooms=areas_by_rooms,
+        ),
     }
 
 

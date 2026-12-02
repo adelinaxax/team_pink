@@ -7,7 +7,7 @@
     <script>
       try {
         document.documentElement.dataset.theme =
-          localStorage.getItem('kazan-map-theme') === 'blue' ? 'blue' : 'pink';
+          ['blue', 'mint'].includes(localStorage.getItem('kazan-map-theme')) ? 'mint' : 'pink';
       } catch (error) {
         console.warn('Не удалось прочитать сохранённую цветовую тему:', error);
       }
@@ -52,13 +52,11 @@
       <section class="map-section" aria-label="Карта Казани">
         <div id="map" role="application" aria-label="Интерактивная карта Казани"></div>
         <div class="theme-switch" role="group" aria-label="Цветовая тема">
-          <button type="button" class="theme-choice is-active" data-theme-choice="pink" aria-pressed="true">
+          <button type="button" class="theme-choice is-active" data-theme-choice="pink" aria-label="Розовая тема" title="Розовая тема" aria-pressed="true">
             <span class="theme-swatch theme-swatch-pink" aria-hidden="true"></span>
-            <span>Розовая</span>
           </button>
-          <button type="button" class="theme-choice" data-theme-choice="blue" aria-pressed="false">
-            <span class="theme-swatch theme-swatch-blue" aria-hidden="true"></span>
-            <span>Синяя</span>
+          <button type="button" class="theme-choice" data-theme-choice="mint" aria-label="Мятная тема" title="Мятная тема" aria-pressed="false">
+            <span class="theme-swatch theme-swatch-mint" aria-hidden="true"></span>
           </button>
         </div>
         <div id="map-loading" class="map-loading" role="status">Загружаем карту Казани…</div>

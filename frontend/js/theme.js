@@ -1,9 +1,16 @@
 (() => {
   const root = document.documentElement;
   const buttons = [...document.querySelectorAll('[data-theme-choice]')];
+  let transitionTimer;
 
   function applyTheme(theme, persist = false) {
-    const selectedTheme = theme === 'blue' ? 'blue' : 'pink';
+    const selectedTheme = theme === 'mint' ? 'mint' : 'pink';
+
+    if (persist) {
+      root.classList.add('theme-changing');
+      window.clearTimeout(transitionTimer);
+    }
+
     root.dataset.theme = selectedTheme;
 
     buttons.forEach((button) => {
@@ -18,6 +25,9 @@
       } catch (error) {
         console.warn('Не удалось сохранить цветовую тему:', error);
       }
+      transitionTimer = window.setTimeout(() => {
+        root.classList.remove('theme-changing');
+      }, 280);
     }
 
     window.dispatchEvent(new CustomEvent('themechange', {

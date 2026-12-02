@@ -547,7 +547,6 @@
           s.new_m2 ? `${fmtInt(s.new_m2)} ₽` : '—',
           s.delta_period || 'нет свежей дельты',
           {
-            accent: true,
             key: 'obj_new_m2',
             scope: 'object',
             formulaSpec: () =>
@@ -632,13 +631,13 @@
     const price = document.createElement('section');
     price.className = 'object-stats-chart';
     price.innerHTML =
-      '<h3>Цена м² по месяцам</h3>' +
+      '<div class="chart-heading" role="heading" aria-level="3">Цена м² по месяцам</div>' +
       (data.price_svg || '<p class="muted">Нет данных</p>');
 
     const rooms = document.createElement('section');
     rooms.className = 'object-stats-chart';
     rooms.innerHTML =
-      '<h3>Цена м² по типу квартиры</h3>' +
+      '<div class="chart-heading" role="heading" aria-level="3">Цена м² по типу квартиры</div>' +
       (data.rooms_svg || '<p class="muted">Нет данных для расчёта</p>');
 
     wrap.append(price, rooms);
@@ -650,7 +649,10 @@
     const section = document.createElement('section');
     section.className = 'object-stats-chart';
 
-    const heading = document.createElement('h3');
+    const heading = document.createElement('div');
+    heading.className = 'chart-heading';
+    heading.setAttribute('role', 'heading');
+    heading.setAttribute('aria-level', '3');
     heading.textContent = `Сравнение ЖК в радиусе (${rows.length})`;
     section.append(heading);
 
@@ -826,7 +828,6 @@
         kpis.avg_new_m2 ? `${fmtInt(kpis.avg_new_m2)} ₽` : '—',
         priceSubParts.join(' · '),
         {
-          accent: true,
           key: 'price_new',
           scope: 'area',
           formulaSpec: () => {
@@ -1057,7 +1058,8 @@
     charts.forEach(([title, svgHtml]) => {
       const sec = document.createElement('section');
       sec.className = 'object-stats-chart';
-      sec.innerHTML = `<h3>${title}</h3>` + (svgHtml || '<p class="muted">Нет данных</p>');
+      sec.innerHTML = `<div class="chart-heading" role="heading" aria-level="3">${title}</div>` +
+        (svgHtml || '<p class="muted">Нет данных</p>');
       wrap.append(sec);
     });
 
