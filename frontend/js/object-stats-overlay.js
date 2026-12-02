@@ -361,9 +361,18 @@
     const labels = Array.isArray(data?.labels) ? data.labels : [];
     const prices = Array.isArray(data?.prices) ? data.prices : [];
     const avgAreas = Array.isArray(data?.avg_areas) ? data.avg_areas : [];
+    const minAreas = Array.isArray(data?.min_areas) ? data.min_areas : [];
+    const maxAreas = Array.isArray(data?.max_areas) ? data.max_areas : [];
     if (!labels.length || !hasChartSeries(prices)) return null;
     const { accent, accentRgb } = getChartColors();
     let activeIndex = null;
+
+    function formatAreaRange(minArea, maxArea) {
+      if (minArea == null || maxArea == null) return null;
+      const minText = fmtNum(minArea, 1);
+      const maxText = fmtNum(maxArea, 1);
+      return minText === maxText ? `${minText} м²` : `${minText}–${maxText} м²`;
+    }
 
     const chart = new window.Chart(canvas, {
       type: 'bar',
@@ -399,11 +408,11 @@
               const i = tooltip.dataPoints?.[0]?.dataIndex ?? 0;
               const price = prices[i];
               const area = avgAreas[i];
+              const rangeText = formatAreaRange(minAreas[i], maxAreas[i]);
               const rows = [{ label: 'Цена м²', value: `${fmtInt(price ?? 0)} ₽/м²`, accent: true }];
-              if (area != null) {
-                rows.push({ label: 'Ср. площадь', value: `${fmtNum(area, 1)} м²` });
-                if (price != null) rows.push({ label: 'Стоимость кв.', value: `≈ ${fmtInt(price * area)} ₽`, muted: true });
-              }
+              if (rangeText) rows.push({ label: 'Диапазон', value: rangeText });
+              if (area != null) rows.push({ label: 'Ср. площадь', value: `${fmtNum(area, 1)} м²` });
+              if (area != null && price != null) rows.push({ label: 'Стоимость кв.', value: `≈ ${fmtInt(price * area)} ₽`, muted: true });
               setChartTooltip(el, labels[i], rows);
               positionChartTooltip(c, tooltip, el);
             },
@@ -412,7 +421,18 @@
         },
         scales: {
           x: { beginAtZero: true, grid: { color: '#e8edf3' }, ticks: { color: '#64748b', callback: (v) => `${Math.round(Number(v) / 1000)}к` } },
-          y: { grid: { display: false }, ticks: { color: '#334155', font: { size: 12, weight: '500' } } },
+          y: {
+            grid: { display: false },
+            ticks: {
+              color: '#334155',
+              font: { size: 12, weight: '500' },
+              callback: (_value, index) => {
+                const label = labels[index] ?? '';
+                const rangeText = formatAreaRange(minAreas[index], maxAreas[index]);
+                return rangeText ? [label, rangeText] : label;
+              },
+            },
+          },
         },
       },
     });

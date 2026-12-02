@@ -1057,13 +1057,22 @@ def _build_area_analytics(
     room_labels = []
     room_prices_list = []
     room_avg_areas = []
+    room_min_areas = []
+    room_max_areas = []
     for r in sorted(area_rooms_prices.keys()):
         room_labels.append(f"{r}-комн.")
         room_prices_list.append(round(area_rooms_prices[r]))
         areas_all = []
         for obj_lots in lots_by_obj.values():
             areas_all.extend(obj_lots.get(r, []))
-        room_avg_areas.append(round(sum(areas_all) / len(areas_all), 1) if areas_all else None)
+        if areas_all:
+            room_avg_areas.append(round(sum(areas_all) / len(areas_all), 1))
+            room_min_areas.append(round(min(areas_all), 1))
+            room_max_areas.append(round(max(areas_all), 1))
+        else:
+            room_avg_areas.append(None)
+            room_min_areas.append(None)
+            room_max_areas.append(None)
 
     inv_labels = list(labeled_inventory.keys())
     inv_counts = [int(item["count"]) for item in labeled_inventory.values()]
@@ -1085,6 +1094,8 @@ def _build_area_analytics(
             "labels": room_labels,
             "prices": room_prices_list,
             "avg_areas": room_avg_areas,
+            "min_areas": room_min_areas,
+            "max_areas": room_max_areas,
         },
         "lot_structure": {
             "labels": inv_labels,
@@ -1188,9 +1199,18 @@ async def object_price_stats(
     room_labels = [f"{r}-комн." for r in sorted(room_prices.keys())]
     room_price_values = [round(room_prices[r]) for r in sorted(room_prices.keys())]
     room_avg_areas = []
+    room_min_areas = []
+    room_max_areas = []
     for r in sorted(room_prices.keys()):
         vals = areas_by_rooms.get(r, [])
-        room_avg_areas.append(round(sum(vals) / len(vals), 1) if vals else None)
+        if vals:
+            room_avg_areas.append(round(sum(vals) / len(vals), 1))
+            room_min_areas.append(round(min(vals), 1))
+            room_max_areas.append(round(max(vals), 1))
+        else:
+            room_avg_areas.append(None)
+            room_min_areas.append(None)
+            room_max_areas.append(None)
 
     inv_labels = []
     inv_counts = []
@@ -1221,6 +1241,8 @@ async def object_price_stats(
             "labels": room_labels,
             "prices": room_price_values,
             "avg_areas": room_avg_areas,
+            "min_areas": room_min_areas,
+            "max_areas": room_max_areas,
         },
         "lot_structure": {
             "labels": inv_labels,
