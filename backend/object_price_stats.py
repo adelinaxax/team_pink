@@ -916,7 +916,8 @@ def _build_area_analytics(
             if _months_between(p["date"], last_d_date) <= 5
         ]
         if recent_demand:
-            window_months = min(6, max(1, _months_between(first_d_date, last_d_date) + 1))
+            win_start = recent_demand[0]["date"]
+            window_months = min(6, max(1, _months_between(win_start, last_d_date) + 1))
             tot_ddu = sum(p["ddu"] for p in recent_demand)
             tot_area = sum(p["area"] for p in recent_demand)
             tot_price = sum(p["price"] for p in recent_demand)
@@ -924,7 +925,6 @@ def _build_area_analytics(
             demand_tot_ddu = round(tot_ddu, 1)
             demand_tot_area = round(tot_area, 1)
             demand_tot_price = round(tot_price)
-            win_start = recent_demand[0]["date"]
             demand_period_label = (
                 _month_label(last_d_date)
                 if win_start == last_d_date

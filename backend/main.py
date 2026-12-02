@@ -164,7 +164,12 @@ LATEST_VALID_SALES_CTE = """
             residential_area,
             (residential_price - LAG(residential_price) OVER w) AS delta_price,
             (residential_area - LAG(residential_area) OVER w) AS delta_area,
-            (residential_ddu_count - LAG(residential_ddu_count) OVER w) AS delta_ddu
+            (residential_ddu_count - LAG(residential_ddu_count) OVER w) AS delta_ddu,
+            GREATEST(
+                1,
+                (EXTRACT(YEAR FROM decl_date)::int - EXTRACT(YEAR FROM LAG(decl_date) OVER w)::int) * 12 +
+                (EXTRACT(MONTH FROM decl_date)::int - EXTRACT(MONTH FROM LAG(decl_date) OVER w)::int)
+            ) AS m_diff
         FROM ValidSales
         WINDOW w AS (PARTITION BY object_id ORDER BY decl_date, id)
     ),
@@ -173,7 +178,8 @@ LATEST_VALID_SALES_CTE = """
             object_id,
             delta_price,
             delta_area,
-            delta_ddu
+            delta_ddu,
+            m_diff
         FROM SalesDeltas
         WHERE delta_ddu > 0
           AND delta_area >= 15
@@ -221,7 +227,7 @@ async def get_objects(
                 o.id, o.name, o.address, o.lat, o.lon,
                 o.site_status, o.ready_date, o.miniature_url,
                 o.distance_m,
-                lvs.delta_price, lvs.delta_area, lvs.delta_ddu
+                lvs.delta_price, lvs.delta_area, lvs.delta_ddu, lvs.m_diff
             FROM ObjectsWithDistance o
             LEFT JOIN LatestValidSales lvs ON lvs.object_id = o.id
             WHERE o.distance_m <= :radius
@@ -237,7 +243,7 @@ async def get_objects(
                 o.id, o.name, o.address, o.lat, o.lon,
                 o.site_status, o.ready_date, o.miniature_url,
                 NULL AS distance_m,
-                lvs.delta_price, lvs.delta_area, lvs.delta_ddu
+                lvs.delta_price, lvs.delta_area, lvs.delta_ddu, lvs.m_diff
             FROM objects o
             LEFT JOIN LatestValidSales lvs ON lvs.object_id = o.id;
         """)
@@ -266,7 +272,11 @@ async def get_objects(
             "image_url": f"/api/objects/{r.id}/image" if r.miniature_url else None,
             "distance_m": int(r.distance_m) if r.distance_m is not None else None,
             "price": analytic_price,
-            "sales_pace": int(r.delta_ddu) if r.delta_ddu is not None else None,
+            "sales_pace": (
+                round(float(r.delta_ddu) / max(1, int(r.m_diff)), 1)
+                if r.delta_ddu is not None and r.m_diff is not None
+                else None
+            ),
         })
     return objects
 
